@@ -23,6 +23,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .models import Destination, DestinationReview, SavedItinerary, SiteSettings, TouristProfile
+from .categories import REMOVED_CATEGORY, SUPPORTED_CATEGORIES
 from .recommender import HybridRecommendationEngine, build_preference_recommendations
 
 
@@ -39,11 +40,6 @@ DESTINATION_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
 SUPPORTED_INTERESTS = {
     'nature', 'history', 'food', 'adventure', 'religious',
     'water', 'family', 'photography', 'shopping', 'relaxation',
-}
-SUPPORTED_CATEGORIES = {
-    'Nature & eco-tourism', 'Beach & coastal', 'Waterfall & river', 'Mountain & viewpoint',
-    'Historical site', 'Cultural heritage', 'Religious site', 'Food & dining',
-    'Adventure & recreation', 'Park & family attraction', 'Shopping & local products', 'Accommodation',
 }
 logger = logging.getLogger('itineraries')
 
@@ -92,6 +88,7 @@ def destination_payload(destination):
         'name': destination.name,
         'description': destination.description,
         'category': destination.category,
+        'categories': destination.category_values,
         'interests': destination.interests,
         'address': destination.address,
         'coordinates': [float(destination.latitude), float(destination.longitude)],
@@ -1288,9 +1285,12 @@ def admin_dashboard(request):
     pending_destinations = destinations.filter(is_active=True, is_verified=False)
     inactive_destinations = destinations.filter(is_active=False)
     interest_counts = {}
+    category_counts = {}
     for destination in destinations:
         for interest in destination.interests:
             interest_counts[interest] = interest_counts.get(interest, 0) + 1
+        for category in destination.category_values:
+            category_counts[category] = category_counts.get(category, 0) + 1
     destination_count = destinations.count()
     average_fee = destinations.aggregate(value=Avg('entrance_fee'))['value']
     attention_items = []
@@ -1306,7 +1306,7 @@ def admin_dashboard(request):
         attention_items.append({
             'id': destination.id,
             'name': destination.name,
-            'category': destination.category,
+            'category': ' · '.join(destination.category_values),
             'area': destination.area,
             'issue': issue,
         })
@@ -1321,15 +1321,16 @@ def admin_dashboard(request):
             'inactive_destinations': inactive_destinations.count(),
             'advisory_destinations': destinations.exclude(advisory='').count(),
             'saved_itineraries': SavedItinerary.objects.count(),
-            'categories': destinations.order_by().values('category').distinct().count(),
+            'categories': len(category_counts),
             'areas': destinations.order_by().values('area').distinct().count(),
             'average_entrance_fee': float(average_fee) if average_fee is not None else None,
             'readiness_percent': round((ready_destinations.count() / destination_count) * 100) if destination_count else 0,
         },
         'popular_interests': sorted(interest_counts.items(), key=lambda item: item[1], reverse=True)[:5],
-        'category_counts': list(
-            destinations.values('category').annotate(count=Count('id')).order_by('-count', 'category')[:6]
-        ),
+        'category_counts': [
+            {'category': category, 'count': count}
+            for category, count in sorted(category_counts.items(), key=lambda item: (-item[1], item[0]))[:6]
+        ],
         'attention_items': attention_items,
         'recent_itineraries': [
             {
@@ -1453,6 +1454,22 @@ def admin_settings_logo(request):
     return JsonResponse({'settings': site_settings_payload(settings_record)})
 
 
+def normalize_destination_categories(data):
+    if 'categories' not in data and 'category' not in data:
+        return
+    multiple = 'categories' in data
+    values = data['categories'] if multiple else [data['category']]
+    if not isinstance(values, list) or not values or any(not isinstance(value, str) for value in values):
+        raise ValidationError({'categories': 'Choose at least one category from the list.'})
+    values = [value.strip() for value in values]
+    if any(not value or len(value) > 80 or value == REMOVED_CATEGORY for value in values):
+        raise ValidationError({'categories': 'Choose valid destination categories.'})
+    if multiple and any(value not in SUPPORTED_CATEGORIES for value in values):
+        raise ValidationError({'categories': 'Choose categories from the available list.'})
+    data['categories'] = list(dict.fromkeys(values))
+    data['category'] = data['categories'][0]
+
+
 @require_http_methods(['GET', 'POST'])
 @staff_required
 def admin_destinations(request):
@@ -1463,6 +1480,12 @@ def admin_destinations(request):
         return JsonResponse({'destinations': [destination_payload(item) for item in destinations]})
 
     data = read_body(request)
+    if not isinstance(data, dict):
+        return JsonResponse({'error': 'Invalid request data.'}, status=400)
+    try:
+        normalize_destination_categories(data)
+    except ValidationError as error:
+        return validation_error_response(error)
     required = ['name', 'description', 'category', 'interests', 'area', 'address', 'latitude', 'longitude', 'opening_time', 'closing_time', 'operating_days', 'visit_minutes', 'entrance_fee']
     missing = [field for field in required if not data or data.get(field) in (None, '', [])]
     if missing:
@@ -1470,6 +1493,7 @@ def admin_destinations(request):
     try:
         destination = Destination(
             name=data['name'], description=data['description'], category=data['category'],
+            categories=data['categories'],
             interests=data.get('interests', []), address=data['address'], latitude=data['latitude'], longitude=data['longitude'],
             opening_time=data['opening_time'], closing_time=data['closing_time'],
             operating_days=data['operating_days'], visit_minutes=data['visit_minutes'],
@@ -1513,10 +1537,14 @@ def admin_destination_detail(request, destination_id):
         })
 
     data = read_body(request)
-    if data is None:
+    if not isinstance(data, dict):
         return JsonResponse({'error': 'Invalid request data.'}, status=400)
+    try:
+        normalize_destination_categories(data)
+    except ValidationError as error:
+        return validation_error_response(error)
     allowed_fields = {
-        'name', 'description', 'category', 'interests', 'address', 'latitude', 'longitude', 'opening_time',
+        'name', 'description', 'category', 'categories', 'interests', 'address', 'latitude', 'longitude', 'opening_time',
         'closing_time', 'operating_days', 'availability_start', 'availability_end', 'visit_minutes', 'entrance_fee', 'activities', 'accessibility',
         'contact_information', 'image_url', 'is_active', 'is_verified', 'transportation_options',
         'safety_reminders', 'recommended_companions', 'advisory', 'area',

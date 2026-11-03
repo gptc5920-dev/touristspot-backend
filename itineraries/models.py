@@ -7,6 +7,8 @@ from decimal import Decimal, InvalidOperation
 from datetime import time
 import re
 
+from .categories import REMOVED_CATEGORY
+
 
 class StoredMedia(models.Model):
     """Small public images retained alongside the application's persistent data."""
@@ -23,6 +25,7 @@ class Destination(models.Model):
     name = models.CharField(max_length=180)
     description = models.TextField()
     category = models.CharField(max_length=80)
+    categories = models.JSONField(default=list, blank=True)
     interests = models.JSONField(default=list)
     address = models.CharField(max_length=255)
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
@@ -59,13 +62,17 @@ class Destination(models.Model):
     def __str__(self):
         return self.name
 
+    @property
+    def category_values(self):
+        return [value for value in (self.categories or [self.category]) if value and value != REMOVED_CATEGORY]
+
     def clean(self):
         errors = {}
         for field in ('name', 'address', 'area'):
             value = getattr(self, field)
             if isinstance(value, str):
                 setattr(self, field, value.strip())
-        for field in ('interests', 'operating_days', 'activities', 'transportation_options', 'safety_reminders', 'recommended_companions'):
+        for field in ('categories', 'interests', 'operating_days', 'activities', 'transportation_options', 'safety_reminders', 'recommended_companions'):
             values = getattr(self, field)
             if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
                 errors[field] = 'Provide a list of text values.'
@@ -78,6 +85,11 @@ class Destination(models.Model):
                     normalized.append(cleaned)
                     seen.add(cleaned.casefold())
             setattr(self, field, normalized)
+        if 'categories' not in errors:
+            if any(len(value) > 80 or value == REMOVED_CATEGORY for value in self.categories):
+                errors['categories'] = 'Choose valid destination categories.'
+            elif self.categories:
+                self.category = self.categories[0]
         for field in ('province_code', 'municipality_code', 'barangay_code'):
             code = getattr(self, field)
             if code and (not isinstance(code, str) or not re.fullmatch(r'[0-9]{10}', code)):

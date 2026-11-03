@@ -686,6 +686,46 @@ class ItineraryApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('error', response.json())
 
+    def test_destination_categories_round_trip_and_secondary_category_recommendations(self):
+        staff = get_user_model().objects.create_user(username='categories-admin', password='secure-pass', is_staff=True)
+        self.client.force_login(staff)
+        categories = ['Nature & eco-tourism', 'Waterfall & river']
+        payload = {
+            'name': 'Multi-category Falls', 'description': 'A verified stop with several experiences.',
+            'categories': categories, 'interests': ['nature'], 'area': 'Test Area', 'address': 'Another address',
+            'latitude': '9.700000', 'longitude': '123.400000', 'opening_time': '08:00', 'closing_time': '17:00',
+            'operating_days': ['Thursday'], 'visit_minutes': 90, 'entrance_fee': 50,
+        }
+        response = self.client.post('/api/admin/destinations/', data=json.dumps(payload), content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        saved = response.json()['destination']
+        self.assertEqual(saved['categories'], categories)
+        self.assertEqual(saved['category'], categories[0])
+        destination = Destination.objects.get(pk=saved['id'])
+        score, _ = HybridRecommendationEngine({'preferred_categories': [categories[1]]})._content_score(destination)
+        self.assertAlmostEqual(score, 0.28)
+        reloaded = next(item for item in self.client.get('/api/admin/destinations/').json()['destinations'] if item['id'] == saved['id'])
+        self.assertEqual(reloaded['categories'], categories)
+        dashboard = self.client.get('/api/admin/dashboard/').json()
+        self.assertIn({'category': categories[1], 'count': 1}, dashboard['category_counts'])
+        response = self.client.patch(f"/api/admin/destinations/{saved['id']}/", data=json.dumps({'categories': [categories[1]]}), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['destination']['categories'], [categories[1]])
+        self.assertEqual(response.json()['destination']['category'], categories[1])
+
+    def test_destination_categories_reject_invalid_values_without_changing_record(self):
+        staff = get_user_model().objects.create_user(username='category-validation-admin', password='secure-pass', is_staff=True)
+        self.client.force_login(staff)
+        destination = Destination.objects.get(name='Test Falls')
+        for categories in ([], 'Nature & eco-tourism', [None], [['Nature & eco-tourism']], ['Unknown'], ['Beach & coastal']):
+            with self.subTest(categories=categories):
+                response = self.client.patch(f'/api/admin/destinations/{destination.id}/', data=json.dumps({'categories': categories}), content_type='application/json')
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn('categories', response.json()['fields'])
+        destination.refresh_from_db()
+        self.assertEqual(destination.category, 'Nature')
+        self.assertEqual(destination.category_values, ['Nature'])
+
     def test_admin_destination_codes_round_trip_and_duplicate_is_rejected(self):
         User = get_user_model()
         staff = User.objects.create_user(username='location-admin', password='secure-pass', is_staff=True)

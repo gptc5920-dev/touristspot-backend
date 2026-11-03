@@ -161,14 +161,14 @@ class HybridRecommendationEngine:
         destination_interests = normalized_values(destination.interests)
         overlap = self.interests & destination_interests
         score = (len(overlap) / len(self.interests)) * 0.62 if self.interests else 0
-        normalized_category = destination.category.strip().lower()
-        category_match = normalized_category in self.categories or normalized_category in self.interests
-        if self.categories and normalized_category in self.categories:
+        destination_categories = normalized_values(destination.category_values)
+        category_match = bool(destination_categories & self.interests)
+        if self.categories & destination_categories:
             score += 0.28
         elif category_match:
             score += 0.18
         activities = destination.activities if isinstance(destination.activities, list) else []
-        searchable_text = ' '.join([destination.category, destination.description, *map(str, activities)])
+        searchable_text = ' '.join([*destination.category_values, destination.description, *map(str, activities)])
         activity_match = bool(self.interests & text_tokens(searchable_text))
         if activity_match:
             score += 0.10
