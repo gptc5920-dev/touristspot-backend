@@ -130,6 +130,24 @@ class Destination(models.Model):
             raise ValidationError(errors)
 
 
+class DestinationPhoto(models.Model):
+    """Six supporting photos in a stable visitor-facing order."""
+
+    destination = models.ForeignKey(Destination, on_delete=models.CASCADE, related_name='supporting_photos')
+    position = models.PositiveSmallIntegerField(validators=[MaxValueValidator(5)])
+    image = models.FileField(
+        upload_to='destinations/%Y/%m/',
+        validators=[FileExtensionValidator(['jpg', 'jpeg', 'png', 'webp'])],
+    )
+
+    class Meta:
+        ordering = ['position']
+        constraints = [
+            models.UniqueConstraint(fields=['destination', 'position'], name='unique_destination_photo_position'),
+            models.CheckConstraint(condition=models.Q(position__lte=5), name='destination_photo_position_max_six'),
+        ]
+
+
 class SiteSettings(models.Model):
     """The single, staff-managed identity used across public and admin pages."""
 

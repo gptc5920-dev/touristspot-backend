@@ -160,3 +160,76 @@ class DatabaseMediaTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(default_storage.exists(name))
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    def upload_supporting_photo(self, position=0):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f'/api/admin/destinations/{self.destination.pk}/photos/{position}/', {
+                'image': SimpleUploadedFile('supporting.png', PNG, content_type='image/png'),
+            })
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()['destination']['supporting_photos']
+
+    def test_six_supporting_photos_are_public_in_slot_order_and_separate_from_cover(self):
+        cover = self.upload_cover()
+        for position in reversed(range(6)):
+            photos = self.upload_supporting_photo(position)
+        self.assertEqual([photo['position'] for photo in photos], list(range(6)))
+        self.assertEqual(len(photos), 6)
+        for photo in photos:
+            self.assert_public_image(photo['image_url'], PNG)
+        self.client.logout()
+        destination = self.client.get('/api/destinations/').json()['destinations'][0]
+        self.assertEqual(destination['supporting_photos'], photos)
+        self.assertEqual(destination['image_url'], cover)
+        self.assertEqual(destination['description'], self.destination.description)
+        self.assertEqual(destination['operating_days'], ['Monday'])
+
+    def test_supporting_photo_replacement_and_removal_delete_old_media(self):
+        old_url = self.upload_supporting_photo()[0]['image_url']
+        new_url = self.upload_supporting_photo()[0]['image_url']
+        self.assertNotEqual(old_url, new_url)
+        self.assertEqual(self.client.get(old_url).status_code, 404)
+        self.assert_public_image(new_url, PNG)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(f'/api/admin/destinations/{self.destination.pk}/photos/0/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['destination']['supporting_photos'], [])
+        self.assertEqual(StoredMedia.objects.count(), 0)
+
+    def test_supporting_photos_reject_invalid_slots_and_invalid_uploads(self):
+        self.upload_supporting_photo()
+        endpoint = f'/api/admin/destinations/{self.destination.pk}/photos/'
+        self.assertEqual(self.client.post(endpoint + '6/', {}).status_code, 400)
+        self.assertEqual(self.client.post(endpoint + '0/', {}).status_code, 400)
+        response = self.client.post(endpoint + '0/', {'image': SimpleUploadedFile('fake.png', b'not a photo', content_type='image/png')})
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post(endpoint + '0/', {'image': SimpleUploadedFile('large.png', PNG + b'x' * (5 * 1024 * 1024), content_type='image/png')})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.destination.supporting_photos.count(), 1)
+        self.assertEqual(StoredMedia.objects.count(), 1)
+
+    def test_supporting_photo_storage_failure_preserves_previous_photo(self):
+        old_url = self.upload_supporting_photo()[0]['image_url']
+        with patch.object(StoredMedia.objects, 'create', side_effect=DatabaseError('unavailable')):
+            with self.assertLogs('itineraries', level='ERROR'):
+                response = self.client.post(f'/api/admin/destinations/{self.destination.pk}/photos/0/', {
+                    'image': SimpleUploadedFile('new.png', PNG, content_type='image/png'),
+                })
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.destination.supporting_photos.get().image.url, old_url)
+        self.assert_public_image(old_url, PNG)
+
+    def test_supporting_photo_changes_require_staff(self):
+        endpoint = f'/api/admin/destinations/{self.destination.pk}/photos/0/'
+        self.client.logout()
+        self.assertEqual(self.client.post(endpoint, {}).status_code, 401)
+        tourist = get_user_model().objects.create_user(username='photo-tourist', password='secure-pass')
+        self.client.force_login(tourist)
+        self.assertEqual(self.client.delete(endpoint).status_code, 403)
+
+    def test_deleting_destination_removes_supporting_media(self):
+        self.upload_supporting_photo()
+        self.upload_cover()
+        response = self.client.delete(f'/api/admin/destinations/{self.destination.pk}/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(StoredMedia.objects.count(), 0)

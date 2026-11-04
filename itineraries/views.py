@@ -22,7 +22,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from .models import Destination, DestinationReview, SavedItinerary, SiteSettings, TouristProfile
+from .models import Destination, DestinationPhoto, DestinationReview, SavedItinerary, SiteSettings, TouristProfile
 from .categories import REMOVED_CATEGORY, SUPPORTED_CATEGORIES
 from .recommender import HybridRecommendationEngine, build_preference_recommendations
 
@@ -106,6 +106,10 @@ def destination_payload(destination):
         'image_url': uploaded_image_url or destination.image_url,
         'external_image_url': destination.image_url,
         'has_uploaded_image': bool(uploaded_image_url),
+        'supporting_photos': [
+            {'position': photo.position, 'image_url': photo.image.url}
+            for photo in destination.supporting_photos.all()
+        ],
         'transportation_options': destination.transportation_options,
         'safety_reminders': destination.safety_reminders,
         'recommended_companions': destination.recommended_companions,
@@ -593,7 +597,7 @@ def build_schedule(data, user=None):
     end = parse_clock(data.get('end_time'), '17:00')
     trip_date = date.fromisoformat(data['travel_date'])
     available = [
-        item for item in Destination.objects.filter(is_active=True, is_verified=True)
+        item for item in Destination.objects.filter(is_active=True, is_verified=True).prefetch_related('supporting_photos')
         .exclude(id__in=excluded_ids).annotate(average_rating=Avg('reviews__rating'), review_count=Count('reviews'))
         if not destination_unavailability_reason(item, trip_date)
     ]
@@ -752,7 +756,7 @@ def public_settings(request):
 
 @require_GET
 def destination_list(request):
-    destinations = Destination.objects.filter(is_active=True, is_verified=True).annotate(
+    destinations = Destination.objects.filter(is_active=True, is_verified=True).prefetch_related('supporting_photos').annotate(
         average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
     )
     return JsonResponse({'destinations': [destination_payload(item) for item in destinations]})
@@ -1081,7 +1085,7 @@ def tourist_recommendation_response(request):
     ).filter(
         Q(availability_start__isnull=True) | Q(availability_start__lte=today),
         Q(availability_end__isnull=True) | Q(availability_end__gte=today),
-    ).annotate(
+    ).prefetch_related('supporting_photos').annotate(
         average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
     ))
     destination_map = {destination.id: destination for destination in eligible_destinations}
@@ -1474,7 +1478,7 @@ def normalize_destination_categories(data):
 @staff_required
 def admin_destinations(request):
     if request.method == 'GET':
-        destinations = Destination.objects.all().annotate(
+        destinations = Destination.objects.all().prefetch_related('supporting_photos').annotate(
             average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
         )
         return JsonResponse({'destinations': [destination_payload(item) for item in destinations]})
@@ -1529,6 +1533,8 @@ def admin_destination_detail(request, destination_id):
         deleted_name = destination.name
         if destination.image:
             destination.image.delete(save=False)
+        for photo in destination.supporting_photos.all():
+            photo.image.delete(save=False)
         destination.delete()
         return JsonResponse({
             'message': 'Destination deleted.',
@@ -1603,4 +1609,51 @@ def admin_destination_image(request, destination_id):
         }, status=503)
     if previous_image and previous_image.name != destination.image.name:
         previous_image.storage.delete(previous_image.name)
+    return JsonResponse({'destination': destination_payload(destination)})
+
+
+@require_http_methods(['POST', 'DELETE'])
+@staff_required
+def admin_destination_photo(request, destination_id, position):
+    if position not in range(6):
+        return JsonResponse({'error': 'Choose a supporting photo slot from 0 to 5.'}, status=400)
+    upload = None
+    if request.method == 'POST':
+        upload = request.FILES.get('image')
+        if not upload:
+            return JsonResponse({'error': 'Choose an image to upload.'}, status=400)
+        if upload.size > MAX_DESTINATION_IMAGE_BYTES:
+            return JsonResponse({'error': 'Each supporting photo must be 5 MB or smaller.'}, status=400)
+        if upload.content_type not in DESTINATION_IMAGE_TYPES or not valid_destination_image(upload):
+            return JsonResponse({'error': 'Upload a valid JPG, PNG, or WebP image.'}, status=400)
+
+    new_image = None
+    try:
+        with transaction.atomic():
+            destination = Destination.objects.select_for_update().get(pk=destination_id)
+            photo = destination.supporting_photos.filter(position=position).first()
+            previous_image = photo.image if photo else None
+            if request.method == 'DELETE':
+                if photo:
+                    photo.delete()
+            else:
+                photo = photo or DestinationPhoto(destination=destination, position=position)
+                photo.image = upload
+                photo.full_clean()
+                photo.image.save(upload.name, upload, save=False)
+                new_image = photo.image
+                photo.save()
+            if previous_image:
+                transaction.on_commit(lambda: previous_image.storage.delete(previous_image.name), robust=True)
+    except Destination.DoesNotExist:
+        return JsonResponse({'error': 'Destination not found.'}, status=404)
+    except ValidationError as error:
+        return validation_error_response(error)
+    except Exception as error:
+        if new_image:
+            new_image.storage.delete(new_image.name)
+        if not isinstance(error, OSError):
+            raise
+        logger.exception('destination_photo_storage_failure destination_id=%s', destination_id)
+        return JsonResponse({'error': 'Photo storage is unavailable. Please try again.'}, status=503)
     return JsonResponse({'destination': destination_payload(destination)})

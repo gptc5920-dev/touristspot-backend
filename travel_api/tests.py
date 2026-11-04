@@ -1,4 +1,5 @@
 import os
+import re
 import runpy
 import tempfile
 from io import StringIO
@@ -110,7 +111,7 @@ class ApiDocumentationTests(SimpleTestCase):
         self.assertIn('sessionCookie', schema['components']['securitySchemes'])
         self.assertIn('csrfHeader', schema['components']['securitySchemes'])
         application_paths = {
-            f"/api/{str(pattern.pattern).replace('<int:destination_id>', '{destination_id}')}"
+            '/api/' + re.sub(r'<[^:>]+:([^>]+)>', r'{\1}', str(pattern.pattern))
             for pattern in itinerary_urlpatterns
         }
         self.assertTrue(application_paths.issubset(schema['paths']))
@@ -120,6 +121,10 @@ class ApiDocumentationTests(SimpleTestCase):
             for operation in path_item.values()
         ]
         self.assertEqual(len(operation_ids), len(set(operation_ids)))
+        photo_upload = schema['paths']['/api/admin/destinations/{destination_id}/photos/{position}/']['post']
+        slot_parameter = next(parameter for parameter in photo_upload['parameters'] if parameter['name'] == 'position')
+        self.assertEqual(slot_parameter['schema'], {'type': 'integer', 'minimum': 0, 'maximum': 5})
+        self.assertEqual(schema['components']['schemas']['Destination']['properties']['supporting_photos']['maxItems'], 6)
 
     def test_swagger_ui_loads_the_local_schema(self):
         response = self.client.get('/api/docs/')

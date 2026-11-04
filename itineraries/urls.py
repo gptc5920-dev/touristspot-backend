@@ -30,4 +30,5 @@ urlpatterns = [
     path('admin/destinations/', views.admin_destinations, name='admin-destinations'),
     path('admin/destinations/<int:destination_id>/', views.admin_destination_detail, name='admin-destination-detail'),
     path('admin/destinations/<int:destination_id>/image/', views.admin_destination_image, name='admin-destination-image'),
+    path('admin/destinations/<int:destination_id>/photos/<int:position>/', views.admin_destination_photo, name='admin-destination-photo'),
 ]

@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.files.storage import default_storage, FileSystemStorage
 from django.core.management.base import BaseCommand
 
-from itineraries.models import Destination, SiteSettings, StoredMedia
+from itineraries.models import Destination, DestinationPhoto, SiteSettings, StoredMedia
 from itineraries.storage import DatabaseMediaStorage
 
 
@@ -23,6 +23,7 @@ class Command(BaseCommand):
         manifest_path = Path(options['recovery_manifest'])
         recovery = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
         names = set(Destination.objects.exclude(image='').values_list('image', flat=True))
+        names.update(DestinationPhoto.objects.exclude(image='').values_list('image', flat=True))
         names.update(SiteSettings.objects.exclude(logo='').values_list('logo', flat=True))
         for name in sorted(names):
             if default_storage.exists(name):

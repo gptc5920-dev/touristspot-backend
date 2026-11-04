@@ -7,7 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.files.storage import default_storage
 from django.db import DatabaseError, transaction
 
-from itineraries.models import Destination, SiteSettings, StoredMedia
+from itineraries.models import Destination, DestinationPhoto, SiteSettings, StoredMedia
 from itineraries.storage import DatabaseMediaStorage
 
 
@@ -34,7 +34,7 @@ class Command(BaseCommand):
 
         if options['check_files']:
             missing = []
-            for model, field in ((Destination, 'image'), (SiteSettings, 'logo')):
+            for model, field in ((Destination, 'image'), (DestinationPhoto, 'image'), (SiteSettings, 'logo')):
                 for record in model.objects.exclude(**{field: ''}).only('pk', field).iterator():
                     upload = getattr(record, field)
                     if not upload.storage.exists(upload.name):

@@ -148,6 +148,15 @@ ENDPOINTS = [
         '/api/admin/destinations/{destination_id}/image/', 'delete', 'deleteAdminDestinationImage', 'Administration', 'Remove a destination cover image',
         response_schema='DestinationEnvelope', security='session_csrf',
     ),
+    _endpoint(
+        '/api/admin/destinations/{destination_id}/photos/{position}/', 'post', 'uploadAdminDestinationPhoto', 'Administration', 'Upload or replace a supporting destination photo',
+        request_schema='ImageUpload', request_content_type='multipart/form-data', response_schema='DestinationEnvelope', security='session_csrf',
+        description='Six supporting photo slots, numbered 0 through 5. JPG, PNG, or WebP; maximum 5 MB per photo.',
+    ),
+    _endpoint(
+        '/api/admin/destinations/{destination_id}/photos/{position}/', 'delete', 'deleteAdminDestinationPhoto', 'Administration', 'Remove a supporting destination photo',
+        response_schema='DestinationEnvelope', security='session_csrf',
+    ),
 ]
 
 
@@ -268,6 +277,13 @@ SCHEMAS = {
             'closing_time': {'type': 'string', 'format': 'time'},
             'entrance_fee': {'type': 'number'},
             'image_url': {'type': 'string'},
+            'supporting_photos': {
+                'type': 'array', 'maxItems': 6,
+                'items': {'type': 'object', 'required': ['position', 'image_url'], 'properties': {
+                    'position': {'type': 'integer', 'minimum': 0, 'maximum': 5},
+                    'image_url': {'type': 'string'},
+                }},
+            },
             'is_active': {'type': 'boolean'},
             'is_verified': {'type': 'boolean'},
             'review_count': {'type': 'integer'},
@@ -399,6 +415,12 @@ def build_openapi_schema(server_url):
                 'Destination not found.',
                 _schema_reference('Error'),
             )
+        if '{position}' in endpoint['path']:
+            operation.setdefault('parameters', []).append({
+                'name': 'position', 'in': 'path', 'required': True,
+                'description': 'Supporting photo slot, numbered 0 through 5.',
+                'schema': {'type': 'integer', 'minimum': 0, 'maximum': 5},
+            })
         security = _security_requirement(endpoint['security'])
         if security:
             operation['security'] = security

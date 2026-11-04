@@ -2,6 +2,8 @@
 
 Travel Osmena is a Django API and React client for staff-managed tourist destinations and personalized itinerary generation. The planner only uses active, verified destination records from the local database. No destination seed data is shipped.
 
+Visitors can open a Discover destination by clicking its photo or name to see its full visitor information and six supporting photo slots. Staff can upload, replace, or remove these photos in the destination editor after saving the destination. Photo changes save immediately; each photo accepts JPG, PNG, or WebP up to 5 MB. Photos use the configured persistent media storage. Apply migration `0014_destinationphoto` when deploying this feature.
+
 ## Configuration
 
 From the repository root, copy `back-end/.env.example` to `back-end/.env` and set values appropriate for the environment. Django loads that file for local development without overriding variables already supplied by the process. The application uses MySQL through the `MYSQL_*` settings in that file; Django 5.2 requires MySQL 8.0.11 or newer. `DJANGO_SECRET_KEY` is required whenever `APP_ENV` is not `development`. In production, set `APP_DEBUG=false`, `SECURE_SSL_REDIRECT=true`, and an appropriate positive `SECURE_HSTS_SECONDS` only after HTTPS is working.
