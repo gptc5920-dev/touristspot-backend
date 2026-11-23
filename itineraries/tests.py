@@ -1,4 +1,5 @@
 import json
+from importlib import import_module
 import re
 import tempfile
 from io import StringIO
@@ -20,6 +21,11 @@ TRAVEL_THURSDAY = (date.today() + timedelta(days=(3 - date.today().weekday()) % 
 
 
 class ItineraryApiTests(TestCase):
+    def test_legacy_category_migration_keeps_both_combined_categories(self):
+        convert = import_module('itineraries.migrations.0015_update_destination_categories').convert_categories
+        self.assertEqual(convert(['Food & Accommodation', 'Food & dining', 'Cultural heritage', 'Park & family attraction', 'Garden']), ['Food', 'Accommodation', 'Garden'])
+        self.assertEqual(convert(['Cultural heritage']), [])
+
     def setUp(self):
         Destination.objects.create(
             name='Test Falls', description='A verified nature stop.', category='Nature',
@@ -471,7 +477,7 @@ class ItineraryApiTests(TestCase):
 
     def test_recommendations_rank_selected_interests_first(self):
         food_destination = Destination.objects.create(
-            name='Food Market', description='A verified local dining experience.', category='Food & dining',
+            name='Food Market', description='A verified local dining experience.', category='Food',
             interests=['food', 'shopping'], address='Market road', latitude=9.9, longitude=123.6,
             opening_time=time(8), closing_time=time(17), operating_days=['Thursday'], visit_minutes=90,
             entrance_fee=100, activities=['Food tasting'], is_active=True, is_verified=True,
@@ -528,7 +534,7 @@ class ItineraryApiTests(TestCase):
 
     def test_updating_preferences_recalculates_recommendation_order(self):
         Destination.objects.create(
-            name='Local Food Hall', description='A popular place for local flavors and delicacies.', category='Food & dining',
+            name='Local Food Hall', description='A popular place for local flavors and delicacies.', category='Food',
             interests=['food'], address='Food street', latitude=9.71, longitude=123.41,
             opening_time=time(8), closing_time=time(17), operating_days=['Thursday'], visit_minutes=90,
             entrance_fee=50, activities=['Food tasting'], is_active=True, is_verified=True,
@@ -538,7 +544,7 @@ class ItineraryApiTests(TestCase):
         first_response = self.client.get('/api/tourist/recommendations/').json()
         self.assertEqual(first_response['recommendations'][0]['destination_name'], 'Test Falls')
         update_response = self.client.put('/api/tourist/preferences/', data=json.dumps(self.preference_request(
-            selected_interests=['food'], preferred_categories=['Food & dining'],
+            selected_interests=['food'], preferred_categories=['Food'],
         )), content_type='application/json')
         self.assertEqual(update_response.status_code, 200)
         refreshed = self.client.post('/api/tourist/recommendations/generate/').json()
@@ -689,7 +695,7 @@ class ItineraryApiTests(TestCase):
     def test_destination_categories_round_trip_and_secondary_category_recommendations(self):
         staff = get_user_model().objects.create_user(username='categories-admin', password='secure-pass', is_staff=True)
         self.client.force_login(staff)
-        categories = ['Pool', 'Mountain & viewpoint', 'Food & Accommodation']
+        categories = ['Pool', 'Mountain & viewpoint', 'Food', 'Accommodation', 'Garden']
         payload = {
             'name': 'Multi-category Falls', 'description': 'A verified stop with several experiences.',
             'categories': categories, 'interests': ['nature'], 'area': 'Test Area', 'address': 'Another address',
@@ -719,7 +725,7 @@ class ItineraryApiTests(TestCase):
         self.assertEqual(response.json()['destination']['category'], categories[1])
 
     def test_tourist_preferences_accept_new_categories_and_reject_removed_beach(self):
-        categories = ['Pool', 'Mountain & viewpoint', 'Food & Accommodation']
+        categories = ['Pool', 'Mountain & viewpoint', 'Food', 'Accommodation', 'Garden']
         tourist = self.create_tourist_with_preferences(preferred_categories=categories)
         profile = TouristProfile.objects.get(user=tourist)
         self.assertEqual(profile.preferred_categories, categories)
@@ -734,7 +740,7 @@ class ItineraryApiTests(TestCase):
         staff = get_user_model().objects.create_user(username='category-validation-admin', password='secure-pass', is_staff=True)
         self.client.force_login(staff)
         destination = Destination.objects.get(name='Test Falls')
-        for categories in ([], 'Nature & eco-tourism', [None], [['Nature & eco-tourism']], ['Unknown'], ['Beach & coastal']):
+        for categories in ([], 'Nature & eco-tourism', [None], [['Nature & eco-tourism']], ['Unknown'], ['Beach & coastal'], ['Food & Accommodation'], ['Food & dining'], ['Cultural heritage'], ['Park & family attraction']):
             with self.subTest(categories=categories):
                 response = self.client.patch(f'/api/admin/destinations/{destination.id}/', data=json.dumps({'categories': categories}), content_type='application/json')
                 self.assertEqual(response.status_code, 400, response.content)

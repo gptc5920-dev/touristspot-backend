@@ -87,7 +87,7 @@ def destination_payload(destination):
         'id': destination.id,
         'name': destination.name,
         'description': destination.description,
-        'category': destination.category,
+        'category': destination.category_values[0] if destination.category_values else '',
         'categories': destination.category_values,
         'interests': destination.interests,
         'address': destination.address,

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from datetime import time
 import re
 
-from .categories import REMOVED_CATEGORY
+from .categories import REMOVED_CATEGORY, REMOVED_CATEGORIES
 
 
 class StoredMedia(models.Model):
@@ -64,7 +64,7 @@ class Destination(models.Model):
 
     @property
     def category_values(self):
-        return [value for value in (self.categories or [self.category]) if value and value != REMOVED_CATEGORY]
+        return [value for value in (self.categories or [self.category]) if value and value not in REMOVED_CATEGORIES]
 
     def clean(self):
         errors = {}
@@ -90,6 +90,8 @@ class Destination(models.Model):
                 errors['categories'] = 'Choose valid destination categories.'
             elif self.categories:
                 self.category = self.categories[0]
+        if 'transportation_options' not in errors and any(value != 'Motorcycle' for value in self.transportation_options):
+            errors['transportation_options'] = 'Choose Motorcycle as the destination transportation option.'
         for field in ('province_code', 'municipality_code', 'barangay_code'):
             code = getattr(self, field)
             if code and (not isinstance(code, str) or not re.fullmatch(r'[0-9]{10}', code)):
@@ -202,7 +204,7 @@ class TouristProfile(models.Model):
 
     PACE_CHOICES = [('relaxed', 'Relaxed'), ('balanced', 'Balanced'), ('fast', 'Fast-paced')]
     TRANSPORT_CHOICES = [
-        ('public', 'Public transit'), ('motorcycle', 'Motorcycle taxi'),
+        ('public', 'Public transit'), ('motorcycle', 'Motorcycle'),
         ('private', 'Private vehicle'), ('walking', 'Walking'),
     ]
     LANGUAGE_CHOICES = [('English', 'English'), ('Filipino', 'Filipino'), ('Cebuano', 'Cebuano')]
