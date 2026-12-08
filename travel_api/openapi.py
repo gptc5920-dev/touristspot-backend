@@ -62,6 +62,8 @@ ENDPOINTS = [
     _endpoint('/api/docs/', 'get', 'swaggerUi', 'System', 'Interactive API documentation'),
     _endpoint('/api/health/', 'get', 'healthCheck', 'System', 'Service and database health', response_schema='Health'),
     _endpoint('/api/settings/', 'get', 'publicSettings', 'Public', 'Public site settings'),
+    _endpoint('/api/weather/', 'get', 'currentWeather', 'Public', 'Current weather in Sergio Osmeña Sr.',
+              description='Open-Meteo current conditions for the fixed municipality coordinates, cached for 10 minutes. Values use Celsius, millimeters, and km/h; observed_at includes the Philippine UTC+08:00 offset. Returns 503 when the provider is unavailable.'),
     _endpoint('/api/auth/csrf/', 'get', 'csrfCookie', 'Authentication', 'Set the CSRF cookie', response_schema='CsrfResponse'),
     _endpoint('/api/auth/me/', 'get', 'currentUser', 'Authentication', 'Current session user', response_schema='UserEnvelope'),
     _endpoint(

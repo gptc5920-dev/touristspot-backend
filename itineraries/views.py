@@ -717,9 +717,8 @@ def build_schedule(data, user=None):
             'entrance_fees': float(destination_cost),
             'transportation': None,
             'food_and_drinks': None,
-            'emergency_allowance': None,
             'total': float(total),
-            'notice': 'Only entrance fees with verified database values are included. Transport, meals, and emergency allowance are currently unavailable.',
+            'notice': 'Only entrance fees with verified database values are included. Transport and meals are currently unavailable.',
         },
         'map': [stop for stop in stops if stop['type'] == 'destination'],
         'summary': {

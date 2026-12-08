@@ -136,6 +136,8 @@ class ItineraryApiTests(TestCase):
         }), content_type='application/json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['itinerary']['budget']['entrance_fees'], 100.0)
+        self.assertNotIn('emergency_allowance', response.json()['itinerary']['budget'])
+        self.assertNotIn('emergency allowance', response.json()['itinerary']['budget']['notice'])
 
     def test_generation_rejects_invalid_schedule_and_unknown_destination(self):
         response = self.client.post('/api/itineraries/generate/', data=json.dumps({

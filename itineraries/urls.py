@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import locations, views
+from . import locations, views, weather
 
 urlpatterns = [
     path('locations/provinces/', locations.provinces, name='location-provinces'),
@@ -8,6 +8,7 @@ urlpatterns = [
     path('locations/barangays/', locations.barangays, name='location-barangays'),
     path('health/', views.health, name='health'),
     path('settings/', views.public_settings, name='public-settings'),
+    path('weather/', weather.current_weather, name='current-weather'),
     path('auth/csrf/', views.csrf, name='csrf'),
     path('auth/me/', views.current_user, name='current-user'),
     path('auth/signup/', views.signup_view, name='signup'),

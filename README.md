@@ -144,6 +144,7 @@ Sign in with the staff account's unique username (recommended) or email, open `/
 | `GET /api/schema/` | Machine-readable OpenAPI 3.1 schema |
 | `GET /api/health/` | Safe service health summary |
 | `GET /api/destinations/` | Active, verified destinations |
+| `GET /api/weather/` | Current weather for Sergio Osmeña Sr., cached for 10 minutes |
 | `GET /api/locations/provinces/?q=...` | Philippine provinces, optionally filtered by name |
 | `GET /api/locations/municipalities/?province_code=...` | Cities and municipalities in a province; parent filter is optional |
 | `GET /api/locations/barangays/?municipality_code=...` | Barangays in a city or municipality; parent code is required |
@@ -160,7 +161,9 @@ Location responses contain `data`, `count`, and `source`. PSGC codes are 10-digi
 
 The hybrid recommender combines destination content, patterns from similar saved itineraries, and the traveler's live trip context. Its collaborative component automatically uses a cold-start fallback until relevant saved itineraries exist. Rankings remain deterministic and explainable; no private traveler identity is returned with collaborative signals.
 
-The scheduler does not call an external LLM, routing, weather, or traffic provider. The map is a Google Maps embed centered on the location supplied by the user. Add external providers only with administrator-managed credentials and server-side validation.
+The scheduler does not call an external LLM, routing, or traffic provider. Weather is displayed separately and does not change itinerary scheduling. The public weather endpoint uses Open-Meteo at the fixed Sergio Osmeña Sr. coordinates, validates responses, and caches them for 10 minutes. Provider failures return a retryable 503 response. The landing page and admin dashboard also embed Windy's rain forecast map. These integrations require outbound HTTPS access; no API keys are required for these public endpoints.
+
+The admin dashboard and location picker use Leaflet with OpenStreetMap tiles, including drag, zoom, keyboard navigation, and pin selection in the picker. Map tiles and forecast maps require an internet connection. The picker retains manual coordinates when tiles are unavailable. The planner's Download PDF action exports the generated itinerary as an A4 document with trip preferences, timed stops, group costs, alternatives, and page numbers. PDF generation runs in the browser and does not require a backend PDF service.
 
 ## Verification
 
