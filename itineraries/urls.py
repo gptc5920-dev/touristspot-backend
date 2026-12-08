@@ -29,6 +29,7 @@ urlpatterns = [
     path('admin/settings/', views.admin_settings, name='admin-settings'),
     path('admin/settings/logo/', views.admin_settings_logo, name='admin-settings-logo'),
     path('admin/destinations/', views.admin_destinations, name='admin-destinations'),
+    path('admin/destinations/map/', views.admin_destination_map, name='admin-destination-map'),
     path('admin/destinations/<int:destination_id>/', views.admin_destination_detail, name='admin-destination-detail'),
     path('admin/destinations/<int:destination_id>/image/', views.admin_destination_image, name='admin-destination-image'),
     path('admin/destinations/<int:destination_id>/photos/<int:position>/', views.admin_destination_photo, name='admin-destination-photo'),

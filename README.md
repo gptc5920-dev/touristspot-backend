@@ -154,6 +154,7 @@ Sign in with the staff account's unique username (recommended) or email, open `/
 | `POST /api/auth/password-reset/` | Request a password reset email |
 | `POST /api/auth/password-reset/confirm/` | Set a password using a one-time reset token |
 | `GET/POST/PATCH /api/admin/...` | Staff-only destination administration |
+| `GET /api/admin/destinations/map/?latitude=...&longitude=...` | Staff-only coordinate validation and redirect to Google Maps |
 
 Location responses contain `data`, `count`, and `source`. PSGC codes are 10-digit strings. The public lookups use [PSGC Cloud v2](https://psgc.cloud/api-docs/v2) and cache each list for 24 hours; the admin form also permits a manual address when the provider is unavailable. Destinations store selected location codes alongside their display address, so existing records remain valid.
 
@@ -161,9 +162,9 @@ Location responses contain `data`, `count`, and `source`. PSGC codes are 10-digi
 
 The hybrid recommender combines destination content, patterns from similar saved itineraries, and the traveler's live trip context. Its collaborative component automatically uses a cold-start fallback until relevant saved itineraries exist. Rankings remain deterministic and explainable; no private traveler identity is returned with collaborative signals.
 
-The scheduler does not call an external LLM, routing, or traffic provider. Weather is displayed separately and does not change itinerary scheduling. The public weather endpoint uses Open-Meteo at the fixed Sergio Osmeña Sr. coordinates, validates responses, and caches them for 10 minutes. Provider failures return a retryable 503 response. The landing page and admin dashboard also embed Windy's rain forecast map. These integrations require outbound HTTPS access; no API keys are required for these public endpoints.
+The scheduler does not call an external LLM, routing, or traffic provider. Weather is displayed separately and does not change itinerary scheduling. The public weather endpoint uses Open-Meteo at the fixed Sergio Osmeña Sr. coordinates, validates responses, and caches them for 10 minutes. Provider failures return a retryable 503 response. The landing page also embeds Windy's rain forecast map. These integrations require outbound HTTPS access; no API keys are required for these public endpoints.
 
-The admin dashboard and location picker use Leaflet with OpenStreetMap tiles, including drag, zoom, keyboard navigation, and pin selection in the picker. Map tiles and forecast maps require an internet connection. The picker retains manual coordinates when tiles are unavailable. The planner's Download PDF action exports the generated itinerary as an A4 document with trip preferences, timed stops, group costs, alternatives, and page numbers. PDF generation runs in the browser and does not require a backend PDF service.
+The location picker uses Leaflet with OpenStreetMap tiles, including drag, zoom, keyboard navigation, and pin selection. Map tiles and forecast maps require an internet connection. The picker retains manual coordinates when tiles are unavailable. In destination management, Open full map calls the staff-only map API, which validates the current draft coordinates and returns a 302 redirect to the Google Maps URLs API. The map opens in a new tab, preserving unsaved destination details; no saved record or Google API key is needed. The planner's Download PDF action exports the generated itinerary as an A4 document with trip preferences, timed stops, group costs, alternatives, and page numbers. PDF generation runs in the browser and does not require a backend PDF service.
 
 ## Verification
 

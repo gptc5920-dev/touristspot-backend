@@ -4,6 +4,7 @@ import logging
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout, password_validation
@@ -13,7 +14,7 @@ from django.core.validators import validate_email
 from django.db.models import Avg, Count, Q
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.html import strip_tags
@@ -1471,6 +1472,27 @@ def normalize_destination_categories(data):
         raise ValidationError({'categories': 'Choose categories from the available list.'})
     data['categories'] = list(dict.fromkeys(values))
     data['category'] = data['categories'][0]
+
+
+@require_GET
+@staff_required
+def admin_destination_map(request):
+    coordinates = []
+    for field, limit in [('latitude', 90), ('longitude', 180)]:
+        raw = request.GET.get(field, '').strip()
+        try:
+            if not raw or len(raw) > 32:
+                raise ValueError
+            value = Decimal(raw)
+            if not value.is_finite() or not -limit <= value <= limit:
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            return JsonResponse({'error': f'Enter a valid {field} between {-limit} and {limit}.'}, status=400)
+        coordinates.append(str(float(value)))
+    query = urlencode({'api': 1, 'query': ','.join(coordinates)})
+    response = HttpResponseRedirect(f'https://www.google.com/maps/search/?{query}')
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @require_http_methods(['GET', 'POST'])

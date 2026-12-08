@@ -134,6 +134,14 @@ ENDPOINTS = [
     _endpoint('/api/admin/settings/logo/', 'delete', 'deleteAdminLogo', 'Administration', 'Remove the site logo', security='session_csrf'),
     _endpoint('/api/admin/destinations/', 'get', 'adminDestinations', 'Administration', 'List all destinations', security='session'),
     _endpoint(
+        '/api/admin/destinations/map/', 'get', 'adminDestinationMap', 'Administration', 'Redirect to the destination in Google Maps',
+        security='session', success_status='302',
+        description='Validates the current destination draft coordinates and redirects to the Google Maps URLs API. Works before saving a destination.',
+        parameters=[{'name': field, 'in': 'query', 'required': True,
+                     'schema': {'type': 'number', 'minimum': -limit, 'maximum': limit}}
+                    for field, limit in [('latitude', 90), ('longitude', 180)]],
+    ),
+    _endpoint(
         '/api/admin/destinations/', 'post', 'createAdminDestination', 'Administration', 'Create a destination',
         request_schema='DestinationInput', response_schema='DestinationEnvelope', success_status='201', security='session_csrf',
     ),
@@ -387,6 +395,12 @@ def build_openapi_schema(server_url):
         }
         if endpoint['description']:
             operation['description'] = endpoint['description']
+        if endpoint['success_status'] == '302':
+            operation['responses']['302'] = {
+                'description': 'Redirect to Google Maps at the validated coordinates.',
+                'headers': {'Location': {'description': 'Google Maps URL.', 'schema': {'type': 'string', 'format': 'uri'}}},
+            }
+            operation['responses']['400'] = _json_response('Invalid or missing coordinates.', _schema_reference('Error'))
         if endpoint['parameters']:
             operation['parameters'] = endpoint['parameters']
         if endpoint['tag'] == 'Locations':
