@@ -247,3 +247,9 @@ LOGGING = {
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Replace these public services with hosted equivalents for higher-volume use.
+TRAVEL_DRIVING_ROUTE_URL = os.getenv('TRAVEL_DRIVING_ROUTE_URL', 'https://routing.openstreetmap.de/routed-car/route/v1/driving')
+TRAVEL_WALKING_ROUTE_URL = os.getenv('TRAVEL_WALKING_ROUTE_URL', 'https://routing.openstreetmap.de/routed-foot/route/v1/driving')
+TRAVEL_GEOCODING_URL = os.getenv('TRAVEL_GEOCODING_URL', 'https://nominatim.openstreetmap.org/search')
+TRAVEL_MAP_USER_AGENT = os.getenv('TRAVEL_MAP_USER_AGENT', 'TravelOsmena/1.0 (https://touristspot.site)')

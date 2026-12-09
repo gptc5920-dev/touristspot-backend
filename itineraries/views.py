@@ -463,7 +463,7 @@ def validate_itinerary_request(data):
     allowed_fields = {
         'travel_date', 'starting_location', 'start_time', 'end_time', 'travel_days', 'travelers',
         'companion', 'interests', 'preferred_destinations', 'excluded_destinations', 'budget',
-        'transportation', 'pace', 'accessibility', 'language',
+        'transportation', 'pace', 'accessibility', 'language', 'latitude', 'longitude',
     }
     errors = {}
     unexpected = set(data).difference(allowed_fields)
@@ -484,6 +484,19 @@ def validate_itinerary_request(data):
         errors['starting_location'] = ['Starting location is required.']
     elif len(starting_location) > MAX_TEXT_LENGTH:
         errors['starting_location'] = ['Starting location is too long.']
+
+    coordinates = [data.get('latitude'), data.get('longitude')]
+    if any(value not in (None, '') for value in coordinates):
+        for field, limit in [('latitude', 90), ('longitude', 180)]:
+            try:
+                value = data.get(field)
+                if isinstance(value, bool) or value in (None, ''):
+                    raise ValueError
+                value = Decimal(str(value))
+                if not value.is_finite() or not -limit <= value <= limit:
+                    raise ValueError
+            except (InvalidOperation, TypeError, ValueError):
+                errors[field] = [f'Enter a valid {field} between {-limit} and {limit}.']
 
     start = parse_time(data.get('start_time'))
     end = parse_time(data.get('end_time'))

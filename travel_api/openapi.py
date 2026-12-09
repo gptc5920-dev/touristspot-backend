@@ -112,6 +112,11 @@ ENDPOINTS = [
         request_schema='FeedbackRequest', security='session_csrf',
     ),
     _endpoint(
+        '/api/itineraries/route/', 'post', 'itineraryRoadRoute', 'Itineraries', 'Road directions from a starting location to verified destinations',
+        request_schema='GenericObject', security='csrf',
+        description='Accepts starting_location, optional latitude and longitude, destination_ids (one to four, in route order), transportation, and round_trip. Returns GeoJSON road routes with distance in meters and duration in seconds. Alternative routes are returned when the provider offers them for a single destination. Geocoder results are cached for a day and routes for an hour. Provider outages return 503; unresolved starts or disconnected roads return 422.',
+    ),
+    _endpoint(
         '/api/itineraries/generate/', 'post', 'generateItinerary', 'Itineraries', 'Generate an itinerary',
         request_schema='GenericObject', security='csrf',
     ),

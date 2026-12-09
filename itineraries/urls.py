@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import locations, views, weather
+from . import locations, routing, views, weather
 
 urlpatterns = [
     path('locations/provinces/', locations.provinces, name='location-provinces'),
@@ -23,6 +23,7 @@ urlpatterns = [
     path('destinations/', views.destination_list, name='destination-list'),
     path('destinations/<int:destination_id>/feedback/', views.destination_feedback, name='destination-feedback'),
     path('itineraries/generate/', views.generate_itinerary, name='generate-itinerary'),
+    path('itineraries/route/', routing.itinerary_route, name='itinerary-route'),
     path('itineraries/', views.saved_itineraries, name='saved-itineraries'),
     path('admin/dashboard/', views.admin_dashboard, name='admin-dashboard'),
     path('admin/users/', views.admin_users, name='admin-users'),

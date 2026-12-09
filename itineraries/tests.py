@@ -139,6 +139,19 @@ class ItineraryApiTests(TestCase):
         self.assertNotIn('emergency_allowance', response.json()['itinerary']['budget'])
         self.assertNotIn('emergency allowance', response.json()['itinerary']['budget']['notice'])
 
+    def test_generation_accepts_start_pin_and_rejects_invalid_coordinates(self):
+        payload = {
+            'travel_date': TRAVEL_THURSDAY, 'starting_location': 'Town center',
+            'start_time': '08:00', 'end_time': '17:00', 'travelers': 2,
+            'interests': ['nature'], 'companion': 'couple', 'transportation': 'public',
+            'pace': 'balanced', 'language': 'English', 'budget': 1000,
+            'latitude': 9.7, 'longitude': 123.4,
+        }
+        self.assertEqual(self.client.post('/api/itineraries/generate/', json.dumps(payload), content_type='application/json').status_code, 200)
+        for changes in [{'latitude': 91}, {'latitude': 'NaN'}, {'longitude': ''}, {'latitude': True}]:
+            with self.subTest(changes=changes):
+                self.assertEqual(self.client.post('/api/itineraries/generate/', json.dumps({**payload, **changes}), content_type='application/json').status_code, 400)
+
     def test_generation_rejects_invalid_schedule_and_unknown_destination(self):
         response = self.client.post('/api/itineraries/generate/', data=json.dumps({
             'travel_date': TRAVEL_THURSDAY, 'starting_location': 'Town center',
