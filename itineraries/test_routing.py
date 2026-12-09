@@ -1,8 +1,9 @@
 import json
 from copy import deepcopy
 from datetime import time
+from io import BytesIO
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 from django.core.cache import cache
@@ -94,6 +95,40 @@ class RoadRouteTests(TestCase):
         response = self.route()
         self.assertEqual(response.status_code, 503)
         self.assertNotIn('routes', response.json())
+
+    @patch('itineraries.routing.fetch_json')
+    def test_unroutable_pins_explain_saved_location_problem_instead_of_outage(self, upstream):
+        self.first.longitude = -56.490623
+        self.first.save()
+        upstream.side_effect = HTTPError('https://routing.example/route', 400, 'Bad Request', {},
+            BytesIO(json.dumps({'code': 'NoSegment', 'message': 'No matching segment'}).encode()))
+        response = self.route()
+        self.assertEqual(response.status_code, 422)
+        self.assertIn(self.first.name, response.json()['error'])
+        self.assertIn('saved map pins', response.json()['error'])
+        self.assertNotIn('temporarily unavailable', response.json()['error'])
+        self.assertNotIn('routes', response.json())
+        self.first.refresh_from_db()
+        self.assertEqual(float(self.first.longitude), -56.490623)
+
+    @patch('itineraries.routing.fetch_json')
+    def test_provider_http_no_route_is_a_location_error(self, upstream):
+        upstream.side_effect = HTTPError('https://routing.example/route', 400, 'Bad Request', {},
+            BytesIO(json.dumps({'code': 'NoRoute'}).encode()))
+        response = self.route()
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('No connected road route', response.json()['error'])
+
+    @patch('itineraries.routing.fetch_json')
+    def test_other_provider_http_failures_remain_service_errors(self, upstream):
+        for status, body in [(500, {'code': 'NoSegment'}), (400, {'code': 'InvalidValue'}), (400, None)]:
+            with self.subTest(status=status, body=body):
+                cache.clear()
+                upstream.side_effect = HTTPError('https://routing.example/route', status, 'Provider error', {},
+                    BytesIO(json.dumps(body).encode()))
+                response = self.route()
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn('routes', response.json())
 
     @patch('itineraries.routing.fetch_json')
     def test_disconnected_roads_and_unresolved_origins_explain_the_problem(self, upstream):

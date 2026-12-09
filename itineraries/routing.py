@@ -3,7 +3,7 @@
 import hashlib
 import json
 import math
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -73,7 +73,7 @@ def starting_point(data):
     return origin
 
 
-def road_routes(points, walking):
+def road_routes(points, walking, stop_names):
     coordinates = ';'.join(f'{longitude:.6f},{latitude:.6f}' for latitude, longitude in points)
     base = settings.TRAVEL_WALKING_ROUTE_URL if walking else settings.TRAVEL_DRIVING_ROUTE_URL
     key = 'road-route:' + hashlib.sha256(f'{base}:{coordinates}'.encode()).hexdigest()
@@ -85,7 +85,24 @@ def road_routes(points, walking):
     query = urlencode({'overview': 'full', 'geometries': 'geojson', 'steps': 'false',
                        'alternatives': 'true' if len(points) == 2 else 'false',
                        'radiuses': ';'.join(['5000'] * len(points)), 'generate_hints': 'false'})
-    body = fetch_json(f'{base.rstrip("/")}/{coordinates}?{query}')
+    try:
+        body = fetch_json(f'{base.rstrip("/")}/{coordinates}?{query}')
+    except HTTPError as error:
+        # OSRM returns HTTP 400 for pins without nearby roads. This is a
+        # location problem, not a temporary provider outage.
+        if error.code != 400:
+            raise
+        raw = error.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError('Map response exceeds size limit.')
+        body = json.loads(raw)
+        if not isinstance(body, dict) or body.get('code') not in {'NoSegment', 'NoRoute'}:
+            raise
+    if isinstance(body, dict) and body.get('code') == 'NoSegment':
+        raise RouteError(
+            'A starting or destination pin is too far from a mapped road. '
+            f'Check your starting pin and ask an administrator to verify the saved map pins for: {", ".join(stop_names)}. '
+            'Retry after correcting the locations.', 422)
     if not isinstance(body, dict) or body.get('code') != 'Ok' or not body.get('routes'):
         raise RouteError('No connected road route was found. Try a nearby road access point or open Google Maps.', 422)
     routes = []
@@ -132,7 +149,7 @@ def itinerary_route(request):
         points = [origin['coordinates'], *[stop['coordinates'] for stop in stops]]
         if data.get('round_trip'):
             points.append(origin['coordinates'])
-        result = road_routes(points, transport == 'walking')
+        result = road_routes(points, transport == 'walking', [stop['name'] for stop in stops])
         return JsonResponse({**result, 'origin': origin, 'stops': stops,
                              'mode': 'walking' if transport == 'walking' else 'driving',
                              'round_trip': data.get('round_trip', False), 'source': 'OSRM / OpenStreetMap'})
