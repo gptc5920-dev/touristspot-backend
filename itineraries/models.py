@@ -8,6 +8,7 @@ from datetime import time
 import re
 
 from .categories import REMOVED_CATEGORY, REMOVED_CATEGORIES
+from .business import MUNICIPALITY_CODE, TRANSPORT_OPTIONS, normalize_offerings
 
 
 class StoredMedia(models.Model):
@@ -53,8 +54,11 @@ class Destination(models.Model):
     advisory = models.CharField(max_length=255, blank=True)
     area = models.CharField(max_length=100)
     province_code = models.CharField(max_length=10, blank=True, db_index=True)
-    municipality_code = models.CharField(max_length=10, blank=True, db_index=True)
+    municipality_code = models.CharField(max_length=10, default=MUNICIPALITY_CODE, db_index=True)
     barangay_code = models.CharField(max_length=10, blank=True)
+    offerings = models.JSONField(default=list, blank=True)
+    information_source = models.CharField(max_length=255, blank=True)
+    information_updated_on = models.DateField(null=True, blank=True)
 
     class Meta:
         ordering = ['name']
@@ -68,6 +72,8 @@ class Destination(models.Model):
 
     def clean(self):
         errors = {}
+        if self.municipality_code != MUNICIPALITY_CODE:
+            errors['municipality_code'] = 'Choose Sergio Osmeña Sr. as the municipality.'
         for field in ('name', 'address', 'area'):
             value = getattr(self, field)
             if isinstance(value, str):
@@ -90,8 +96,12 @@ class Destination(models.Model):
                 errors['categories'] = 'Choose valid destination categories.'
             elif self.categories:
                 self.category = self.categories[0]
-        if 'transportation_options' not in errors and any(value != 'Motorcycle' for value in self.transportation_options):
-            errors['transportation_options'] = 'Choose Motorcycle as the destination transportation option.'
+        if 'transportation_options' not in errors and any(value not in TRANSPORT_OPTIONS for value in self.transportation_options):
+            errors['transportation_options'] = 'Choose a supported transportation option.'
+        try:
+            self.offerings = normalize_offerings(self.offerings)
+        except ValidationError as error:
+            errors['offerings'] = error.messages
         for field in ('province_code', 'municipality_code', 'barangay_code'):
             code = getattr(self, field)
             if code and (not isinstance(code, str) or not re.fullmatch(r'[0-9]{10}', code)):
@@ -130,6 +140,26 @@ class Destination(models.Model):
             errors['operating_days'] = 'At least one operating day is required.'
         if errors:
             raise ValidationError(errors)
+
+
+class BusinessRequirement(models.Model):
+    """Private compliance documents. Downloads always require staff access."""
+
+    destination = models.ForeignKey(Destination, on_delete=models.CASCADE, related_name='requirements')
+    kind = models.CharField(max_length=40, choices=[
+        ('business_permit', 'Business permit'), ('business_compliance', 'Business compliance'),
+        ('environmental_compliance', 'Environmental compliance'), ('other', 'Other requirement'),
+    ])
+    title = models.CharField(max_length=180)
+    filename = models.CharField(max_length=180)
+    content_type = models.CharField(max_length=80)
+    content = models.BinaryField()
+    size = models.PositiveIntegerField()
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at', '-id']
 
 
 class DestinationPhoto(models.Model):
@@ -233,6 +263,8 @@ class TouristProfile(models.Model):
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     onboarding_completed = models.BooleanField(default=False)
     typical_budget = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    travel_days = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(14)])
+    accommodation_type = models.CharField(max_length=20, choices=[('room', 'Room'), ('camping', 'Camping / tent')], default='room')
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -503,8 +503,7 @@ class ItineraryApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         recommendations = response.json()['recommendations']
         self.assertEqual(recommendations[0]['destination_name'], 'Test Falls')
-        self.assertGreaterEqual(recommendations[0]['match_score'], recommendations[1]['match_score'])
-        self.assertIn(food_destination.id, [item['destination_id'] for item in recommendations])
+        self.assertNotIn(food_destination.id, [item['destination_id'] for item in recommendations])
 
     def test_inactive_or_unverified_destinations_are_never_recommended(self):
         inactive = Destination.objects.create(
@@ -575,7 +574,7 @@ class ItineraryApiTests(TestCase):
         self.assertEqual(response.json()['preferences']['selected_interests'], [])
         self.assertTrue(response.json()['onboarding_required'])
 
-    def test_recommendation_timeout_returns_verified_popular_fallback(self):
+    def test_recommendation_timeout_returns_verified_preference_fallback(self):
         self.create_tourist_with_preferences(username='fallback-tourist')
         with patch('itineraries.views.build_preference_recommendations', side_effect=TimeoutError('service timeout')):
             response = self.client.get('/api/tourist/recommendations/')
@@ -773,13 +772,13 @@ class ItineraryApiTests(TestCase):
             'interests': ['nature'], 'area': 'Test Area', 'address': 'Other address',
             'latitude': '9.700000', 'longitude': '123.400000', 'opening_time': '08:00', 'closing_time': '17:00',
             'operating_days': ['Thursday'], 'visit_minutes': 90, 'entrance_fee': 50,
-            'province_code': '0907200000', 'municipality_code': '0907120000',
-            'barangay_code': '0907120001',
+            'province_code': '0907200000', 'municipality_code': '0907214000',
+            'barangay_code': '0907214001',
         }
         response = self.client.post('/api/admin/destinations/', data=json.dumps(payload), content_type='application/json')
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(response.json()['destination']['province_code'], '0907200000')
-        self.assertEqual(response.json()['destination']['barangay_code'], '0907120001')
+        self.assertEqual(response.json()['destination']['barangay_code'], '0907214001')
         payload['name'] = '  test falls  '
         response = self.client.post('/api/admin/destinations/', data=json.dumps(payload), content_type='application/json')
         self.assertEqual(response.status_code, 400, response.content)

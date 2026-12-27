@@ -25,7 +25,8 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 
 from .models import Destination, DestinationPhoto, DestinationReview, SavedItinerary, SiteSettings, TouristProfile
 from .categories import REMOVED_CATEGORY, SUPPORTED_CATEGORIES
-from .recommender import HybridRecommendationEngine, build_preference_recommendations
+from .recommender import build_preference_recommendations
+from .business import MUNICIPALITY_CODE, estimated_visit_cost, local_destinations, matches_preferences
 
 
 PACE_FACTORS = {'relaxed': 1.2, 'balanced': 1, 'fast': 0.8}
@@ -57,6 +58,8 @@ def destination_available_on(destination, travel_date):
 
 
 def destination_unavailability_reason(destination, travel_date):
+    if destination.municipality_code != MUNICIPALITY_CODE:
+        return 'This place is outside Sergio Osmeña Sr.'
     if not destination.is_active or not destination.is_verified:
         return 'This place is not currently active and verified.'
     if destination.availability_start and travel_date < destination.availability_start:
@@ -119,6 +122,10 @@ def destination_payload(destination):
         'province_code': destination.province_code,
         'municipality_code': destination.municipality_code,
         'barangay_code': destination.barangay_code,
+        'offerings': destination.offerings,
+        'information_source': destination.information_source,
+        'information_updated_on': destination.information_updated_on.isoformat() if destination.information_updated_on else '',
+        'estimated_budget': dict(zip(('min', 'max'), map(float, estimated_visit_cost(destination)))),
         'is_active': destination.is_active,
         'is_verified': destination.is_verified,
         'review_count': review_count,
@@ -194,6 +201,8 @@ def profile_payload(user):
         'budget_max': float(profile.budget_max) if profile.budget_max is not None else '',
         'available_start_time': profile.available_start_time.strftime('%H:%M'),
         'available_end_time': profile.available_end_time.strftime('%H:%M'),
+        'travel_days': profile.travel_days,
+        'accommodation_type': profile.accommodation_type,
         'preferred_pace': profile.preferred_pace,
         'preferred_transportation': profile.preferred_transportation,
         'traveler_type': profile.traveler_type,
@@ -226,6 +235,8 @@ def preference_payload(profile):
         'budget_max': float(profile.budget_max) if profile.budget_max is not None else '',
         'available_start_time': profile.available_start_time.strftime('%H:%M'),
         'available_end_time': profile.available_end_time.strftime('%H:%M'),
+        'travel_days': profile.travel_days,
+        'accommodation_type': profile.accommodation_type,
         'travel_pace': profile.preferred_pace,
         'transportation_preference': profile.preferred_transportation,
         'traveler_type': profile.traveler_type,
@@ -356,7 +367,7 @@ def validate_tourist_preferences(data):
         'selected_interests', 'preferred_categories', 'budget_min', 'budget_max',
         'available_start_time', 'available_end_time', 'travel_pace',
         'transportation_preference', 'traveler_type', 'accessibility_requirements',
-        'preferred_language', 'starting_location', 'latitude', 'longitude',
+        'preferred_language', 'starting_location', 'latitude', 'longitude', 'travel_days', 'accommodation_type',
     }
     if not isinstance(data, dict):
         return None, {'request': ['Provide valid preference details.']}
@@ -394,8 +405,8 @@ def validate_tourist_preferences(data):
     if not errors.get('budget_min') and not errors.get('budget_max') and parsed_budget['budget_min'] > parsed_budget['budget_max']:
         errors['budget_max'] = ['Maximum budget must be greater than or equal to minimum budget.']
 
-    start_time = parse_time(data.get('available_start_time'))
-    end_time = parse_time(data.get('available_end_time'))
+    start_time = parse_time(data.get('available_start_time', '08:00'))
+    end_time = parse_time(data.get('available_end_time', '17:00'))
     if not start_time:
         errors['available_start_time'] = ['Choose when your available travel time starts.']
     if not end_time:
@@ -438,6 +449,13 @@ def validate_tourist_preferences(data):
     if (coordinates.get('latitude') is None) != (coordinates.get('longitude') is None):
         errors['coordinates'] = ['Latitude and longitude must be provided together.']
 
+    travel_days = data.get('travel_days', 1)
+    if isinstance(travel_days, bool) or not str(travel_days).isdigit() or not 1 <= int(travel_days) <= 14:
+        errors['travel_days'] = ['Choose 1 to 14 travel days.']
+    accommodation_type = data.get('accommodation_type', 'room')
+    if accommodation_type not in {'room', 'camping'}:
+        errors['accommodation_type'] = ['Choose room or camping accommodation.']
+
     if errors:
         return None, errors
     return {
@@ -452,6 +470,8 @@ def validate_tourist_preferences(data):
         'accessibility_needs': accessibility,
         'preferred_language': language,
         'starting_location': starting_location,
+        'travel_days': int(travel_days),
+        'accommodation_type': accommodation_type,
         **coordinates,
     }, {}
 
@@ -464,6 +484,9 @@ def validate_itinerary_request(data):
         'travel_date', 'starting_location', 'start_time', 'end_time', 'travel_days', 'travelers',
         'companion', 'interests', 'preferred_destinations', 'excluded_destinations', 'budget',
         'transportation', 'pace', 'accessibility', 'language', 'latitude', 'longitude',
+        'adults', 'children', 'seniors', 'accommodation_type', 'accommodation_destination',
+        'meals_per_day', 'fuel_price_per_liter', 'fuel_efficiency_km_per_liter', 'vehicles',
+        'transport_budget_per_day', 'selected_services',
     }
     errors = {}
     unexpected = set(data).difference(allowed_fields)
@@ -509,17 +532,65 @@ def validate_itinerary_request(data):
 
     try:
         travel_days = int(data.get('travel_days', 1))
-        if travel_days != 1:
-            errors['travel_days'] = ['Choose a one-day trip.']
+        if isinstance(data.get('travel_days'), bool) or str(data.get('travel_days', 1)) != str(travel_days) or not 1 <= travel_days <= 14:
+            errors['travel_days'] = ['Choose 1 to 14 travel days.']
     except (TypeError, ValueError):
         errors['travel_days'] = ['Travel days must be a whole number.']
+    if parsed_date and 'travel_days' not in errors and parsed_date > date.max - timedelta(days=travel_days - 1):
+        errors['travel_days'] = ['The trip end date is outside the supported calendar range.']
 
     try:
         travelers = int(data.get('travelers', 1))
-        if not 1 <= travelers <= MAX_TRAVELERS:
+        if isinstance(data.get('travelers'), bool) or str(data.get('travelers', 1)) != str(travelers) or not 1 <= travelers <= MAX_TRAVELERS:
             errors['travelers'] = [f'Travelers must be between 1 and {MAX_TRAVELERS}.']
     except (TypeError, ValueError):
         errors['travelers'] = ['Travelers must be a whole number.']
+
+    if any(field in data for field in ('adults', 'children', 'seniors')):
+        counts = []
+        for field in ('adults', 'children', 'seniors'):
+            value = data.get(field, 0)
+            if isinstance(value, bool) or not str(value).isdigit() or len(str(value)) > 2 or not 0 <= int(value) <= MAX_TRAVELERS:
+                errors[field] = ['Enter a whole number from 0 to 30.']
+            else:
+                counts.append(int(value))
+        if len(counts) == 3 and 'travelers' not in errors and sum(counts) != travelers:
+            errors['travelers'] = ['Adults, children, and seniors must add up to the traveler count.']
+    for field, default, minimum, maximum in [('meals_per_day', 3, 1, 3), ('vehicles', 1, 1, 30)]:
+        value = data.get(field, default)
+        if isinstance(value, bool) or not str(value).isdigit() or len(str(value)) > 2 or not minimum <= int(value) <= maximum:
+            errors[field] = [f'Enter a whole number from {minimum} to {maximum}.']
+    for field in ('fuel_price_per_liter', 'fuel_efficiency_km_per_liter', 'transport_budget_per_day'):
+        value = data.get(field)
+        if value in (None, ''):
+            continue
+        try:
+            amount = Decimal(str(value))
+            if isinstance(value, bool) or not amount.is_finite() or amount < 0 or amount > Decimal('99999999.99') or (field == 'fuel_efficiency_km_per_liter' and amount == 0):
+                raise ValueError
+        except (InvalidOperation, ValueError, TypeError):
+            errors[field] = ['Enter a valid nonnegative estimate; fuel efficiency must be greater than zero.']
+    if data.get('accommodation_type', 'room') not in {'room', 'camping'}:
+        errors['accommodation_type'] = ['Choose room or camping accommodation.']
+    accommodation_id = data.get('accommodation_destination')
+    if accommodation_id not in (None, ''):
+        if isinstance(accommodation_id, bool) or not str(accommodation_id).isdigit() or len(str(accommodation_id)) > 18 or not local_destinations(Destination.objects.filter(pk=int(accommodation_id), is_active=True, is_verified=True)).exists():
+            errors['accommodation_destination'] = ['Choose an available accommodation within Sergio Osmeña Sr.']
+    services = data.get('selected_services', [])
+    if not isinstance(services, list) or len(services) > 100:
+        errors['selected_services'] = ['Choose at most 100 listed services.']
+    else:
+        seen_services = set()
+        for item in services:
+            if not isinstance(item, dict) or type(item.get('destination_id')) is not int or not isinstance(item.get('name'), str):
+                errors['selected_services'] = ['Choose valid services from a destination.']
+                break
+            key = (item['destination_id'], item['name'])
+            destination = local_destinations(Destination.objects.filter(pk=key[0], is_active=True, is_verified=True)).first()
+            if key in seen_services or destination is None or not any(offer['kind'] == 'service' and offer['name'] == key[1] for offer in destination.offerings):
+                errors['selected_services'] = ['Choose different services from available destination offerings.']
+                break
+            seen_services.add(key)
 
     interests = data.get('interests')
     if not isinstance(interests, list) or not interests or not all(isinstance(item, str) and item.strip() for item in interests):
@@ -552,8 +623,10 @@ def validate_itinerary_request(data):
             destination = destinations.get(destination_id)
             if destination is None or parsed_date is None:
                 continue
-            reason = destination_unavailability_reason(destination, parsed_date)
-            if reason:
+            trip_dates = [parsed_date + timedelta(days=i) for i in range(travel_days if 'travel_days' not in errors else 1)]
+            reasons = [destination_unavailability_reason(destination, day) for day in trip_dates]
+            reason = reasons[0]
+            if all(reasons):
                 errors.setdefault('preferred_destinations', []).append(
                     f'{destination.name}: {reason} Change your travel date or deselect this place.'
                 )
@@ -598,150 +671,8 @@ def travel_minutes(previous, current, transport):
 
 
 def build_schedule(data, user=None):
-    selected_order = list(data.get('preferred_destinations', []))
-    selected_ids = set(selected_order)
-    excluded_ids = set(data.get('excluded_destinations', []))
-    needs_accessibility = bool(data.get('accessibility'))
-    has_budget_limit = data.get('budget') not in (None, '')
-    budget = Decimal(str(data.get('budget') or 0))
-    travelers = int(data.get('travelers') or 1)
-    transport = data.get('transportation', 'public')
-    pace = data.get('pace', 'balanced')
-    start = parse_clock(data.get('start_time'), '08:00')
-    end = parse_clock(data.get('end_time'), '17:00')
-    trip_date = date.fromisoformat(data['travel_date'])
-    available = [
-        item for item in Destination.objects.filter(is_active=True, is_verified=True).prefetch_related('supporting_photos')
-        .exclude(id__in=excluded_ids).annotate(average_rating=Avg('reviews__rating'), review_count=Count('reviews'))
-        if not destination_unavailability_reason(item, trip_date)
-    ]
-    recommender = HybridRecommendationEngine(data, user=user)
-    ranked = recommender.rank(available)
-    if not ranked:
-        return None
-
-    stops = []
-    cursor = start
-    previous = None
-    included_ids = set()
-    destination_cost = Decimal('0')
-    lunch_added = False
-    pace_factor = PACE_FACTORS.get(pace, 1)
-    for recommendation in ranked:
-        destination = recommendation.destination
-        group_fee = destination.entrance_fee * travelers
-        if has_budget_limit and destination_cost + group_fee > budget:
-            continue
-        transfer = travel_minutes(previous, destination, transport)
-        arrival = cursor + timedelta(minutes=transfer)
-        open_at = datetime.combine(arrival.date(), destination.opening_time)
-        close_at = datetime.combine(arrival.date(), destination.closing_time)
-        if arrival < open_at:
-            arrival = open_at
-        duration = int(destination.visit_minutes * pace_factor)
-        departure = arrival + timedelta(minutes=duration)
-        return_minutes = 50 if transport == 'walking' else 25
-        if departure > close_at or departure + timedelta(minutes=return_minutes) > end:
-            continue
-        if previous:
-            stops.append({
-                'type': 'travel',
-                'title': f'Travel to {destination.name}',
-                'start': format_clock(cursor),
-                'end': format_clock(arrival),
-                'duration_minutes': int((arrival - cursor).total_seconds() / 60),
-                'transportation': transport,
-                'description': 'Estimated transfer time. Conditions may change.',
-            })
-        if not lunch_added and arrival.hour >= 11:
-            lunch_end = arrival + timedelta(minutes=50)
-            if lunch_end + timedelta(minutes=duration) <= close_at and lunch_end <= end:
-                stops.append({
-                    'type': 'meal',
-                    'title': 'Lunch break',
-                    'start': format_clock(arrival),
-                    'end': format_clock(lunch_end),
-                    'duration_minutes': 50,
-                    'description': 'Set aside time for a nearby local meal.',
-                    'estimated_cost': None,
-                })
-                arrival = lunch_end
-                departure = arrival + timedelta(minutes=duration)
-                lunch_added = True
-        stops.append({
-            'type': 'destination',
-            'id': destination.id,
-            'title': destination.name,
-            'start': format_clock(arrival),
-            'end': format_clock(departure),
-            'duration_minutes': duration,
-            'description': destination.description,
-            'address': destination.address,
-            'image_url': destination_image_url(destination),
-            'activities': destination.activities,
-            'accessibility': destination.accessibility or 'Accessibility details currently unavailable.',
-            'estimated_cost': float(destination.entrance_fee),
-            'average_rating': round(float(destination.average_rating), 1) if destination.average_rating is not None else None,
-            'review_count': destination.review_count,
-            'safety_reminders': destination.safety_reminders,
-            'coordinates': [float(destination.latitude), float(destination.longitude)],
-            'recommendation': recommendation.payload(),
-        })
-        included_ids.add(destination.id)
-        destination_cost += group_fee
-        cursor = departure
-        previous = destination
-        if len(included_ids) >= (4 if pace == 'fast' else 3 if pace == 'balanced' else 2):
-            break
-
-    if not stops:
-        return {'error': 'No destination fits the selected hours and entrance-fee budget. Extend your travel time or increase the budget.'}
-
-    return_travel = 25 if transport != 'walking' else 50
-    return_end = min(cursor + timedelta(minutes=return_travel), end)
-    stops.append({
-        'type': 'return',
-        'title': 'Return to starting location',
-        'start': format_clock(cursor),
-        'end': format_clock(return_end),
-        'duration_minutes': int((return_end - cursor).total_seconds() / 60),
-        'transportation': transport,
-        'description': 'Estimated return time. Conditions may change.',
-    })
-    total = destination_cost
-    alternatives = [
-        {**destination_payload(item.destination), 'recommendation': item.payload()}
-        for item in ranked if item.destination.id not in included_ids
-    ][:3]
-    adjustments = []
-    if selected_ids - included_ids:
-        adjustments.append('Some selected destinations did not fit the available time or operating schedule. Similar verified alternatives are shown below.')
-    if has_budget_limit:
-        adjustments.append('Destinations were kept within your entrance-fee budget. Transport and meal prices are unavailable and not included.')
-    if needs_accessibility:
-        adjustments.append('Accessibility details are highlighted per stop. Please confirm support with the tourism office before traveling.')
-
-    return {
-        'title': f"{data.get('travel_date') or 'Upcoming'} {pace.title()} escape",
-        'day': {'label': 'Day 1', 'date': data.get('travel_date')},
-        'stops': stops,
-        'alternatives': alternatives,
-        'adjustments': adjustments,
-        'budget': {
-            'entrance_fees': float(destination_cost),
-            'transportation': None,
-            'food_and_drinks': None,
-            'total': float(total),
-            'notice': 'Only entrance fees with verified database values are included. Transport and meals are currently unavailable.',
-        },
-        'map': [stop for stop in stops if stop['type'] == 'destination'],
-        'summary': {
-            'destinations': len(included_ids),
-            'travel_minutes': sum(stop['duration_minutes'] for stop in stops if stop['type'] in ['travel', 'return']),
-            'pace': pace,
-            'recommendation_engine': recommender.metadata(),
-        },
-    }
+    from .planner import build_schedule as build_trip
+    return build_trip(data, user=user)
 
 
 @require_GET
@@ -769,7 +700,7 @@ def public_settings(request):
 
 @require_GET
 def destination_list(request):
-    destinations = Destination.objects.filter(is_active=True, is_verified=True).prefetch_related('supporting_photos').annotate(
+    destinations = local_destinations(Destination.objects.filter(is_active=True, is_verified=True)).prefetch_related('supporting_photos').annotate(
         average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
     )
     return JsonResponse({'destinations': [destination_payload(item) for item in destinations]})
@@ -1075,11 +1006,7 @@ def tourist_preferences(request):
 
 
 def recommendation_tier(index, score):
-    if index == 0:
-        return 'Best Match'
-    if score is not None and score >= 70:
-        return 'Highly Recommended'
-    return 'Other Matching Destinations'
+    return 'Best Match' if score is not None and score >= 70 else ''
 
 
 def tourist_recommendation_response(request):
@@ -1092,15 +1019,16 @@ def tourist_recommendation_response(request):
         }, status=409)
 
     today = timezone.localdate()
-    eligible_destinations = list(Destination.objects.filter(
+    eligible_destinations = list(local_destinations(Destination.objects.filter(
         is_active=True,
         is_verified=True,
-    ).filter(
+    )).filter(
         Q(availability_start__isnull=True) | Q(availability_start__lte=today),
         Q(availability_end__isnull=True) | Q(availability_end__gte=today),
     ).prefetch_related('supporting_photos').annotate(
         average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
     ))
+    eligible_destinations = [item for item in eligible_destinations if matches_preferences(item, profile.interests, profile.preferred_categories, profile.budget_max)]
     destination_map = {destination.id: destination for destination in eligible_destinations}
     fallback = False
     fallback_message = ''
@@ -1113,20 +1041,20 @@ def tourist_recommendation_response(request):
     except Exception:
         logger.exception('tourist_recommendation_service_failure user_id=%s', request.user.pk)
         fallback = True
-        fallback_message = 'Personalized recommendations are temporarily unavailable. Popular tourist destinations are shown instead.'
+        fallback_message = 'Personalized scoring is temporarily unavailable. Destinations matching your interests or categories and estimated budget are shown without match scores.'
         metadata = {
-            'name': 'popular-destinations-fallback',
-            'strategy': 'verified destination ratings and popularity',
+            'name': 'preference-filter-fallback',
+            'strategy': 'interests, categories, estimated visit budget, and average ratings',
             'collaborative_enabled': False,
         }
         popular_destinations = sorted(
             eligible_destinations,
-            key=lambda item: (-(float(item.average_rating) if item.average_rating is not None else 0), -item.review_count, item.name.casefold()),
+            key=lambda item: (-(float(item.average_rating) if item.average_rating is not None else 0), item.name.casefold()),
         )
         ranked_references = [{
             'destination_id': destination.id,
             'match_score': None,
-            'recommendation_reason': 'Popular with travelers and verified by the local tourism office.',
+            'recommendation_reason': 'Matches your interests or categories and estimated visit budget. Personalized scoring is temporarily unavailable.',
             'estimated_travel_minutes': None,
             'estimated_travel_time': 'Estimate unavailable',
             'distance_km': None,
@@ -1151,9 +1079,10 @@ def tourist_recommendation_response(request):
             'recommendation_reason': reference.get('recommendation_reason') or 'Matches your saved travel preferences.',
             'estimated_travel_minutes': reference.get('estimated_travel_minutes'),
             'estimated_travel_time': reference.get('estimated_travel_time') or 'Estimate unavailable',
+            'transportation': profile.preferred_transportation,
             'distance_km': reference.get('distance_km'),
             'signals': reference.get('signals') or {},
-            'match_tier': recommendation_tier(len(recommendations), score),
+            'match_tier': recommendation_tier(len(recommendations), score) if not fallback else '',
             'accessibility_information': destination.accessibility or 'Information unavailable',
             'tourism_office_recommended': destination.is_verified,
             'has_incomplete_information': not all([
@@ -1177,7 +1106,7 @@ def tourist_recommendation_response(request):
         'data_warning': data_warning,
         'preferences': preference_payload(profile),
         'recommendations': recommendations,
-        'recommendation_groups': ['Best Match', 'Highly Recommended', 'Other Matching Destinations'],
+        'recommendation_groups': ['Best Match'],
         'engine': metadata,
         'invalid_recommendation_count': invalid_recommendation_count,
     })
@@ -1198,7 +1127,7 @@ def generate_tourist_recommendations(request):
 @require_http_methods(['GET', 'POST'])
 def destination_feedback(request, destination_id):
     try:
-        destination = Destination.objects.get(pk=destination_id, is_active=True, is_verified=True)
+        destination = local_destinations(Destination.objects.filter(is_active=True, is_verified=True)).get(pk=destination_id)
     except Destination.DoesNotExist:
         return JsonResponse({'error': 'Destination not found.'}, status=404)
 
@@ -1279,6 +1208,8 @@ def saved_itineraries(request):
     if not isinstance(route, list) or not route or not all(isinstance(stop, dict) and isinstance(stop.get('id'), int) for stop in route):
         return JsonResponse({'error': 'Generate a valid route before saving.'}, status=400)
     route_ids = [stop['id'] for stop in route]
+    if local_destinations(Destination.objects.filter(id__in=route_ids, is_active=True, is_verified=True)).count() != len(set(route_ids)):
+        return JsonResponse({'error': 'The route includes destinations that are unavailable or outside Sergio Osmeña Sr.'}, status=400)
     if len(route_ids) != len(set(route_ids)):
         return JsonResponse({'error': 'The route contains duplicate destinations.'}, status=400)
     signature_source = {'preferences': data['preferences'], 'route_ids': route_ids}
@@ -1298,8 +1229,8 @@ def saved_itineraries(request):
 @staff_required
 def admin_dashboard(request):
     destinations = Destination.objects.all()
-    ready_destinations = destinations.filter(is_active=True, is_verified=True)
-    pending_destinations = destinations.filter(is_active=True, is_verified=False)
+    ready_destinations = local_destinations(destinations.filter(is_active=True, is_verified=True))
+    pending_destinations = destinations.filter(is_active=True).filter(Q(is_verified=False) | ~Q(municipality_code=MUNICIPALITY_CODE))
     inactive_destinations = destinations.filter(is_active=False)
     interest_counts = {}
     category_counts = {}
@@ -1312,10 +1243,12 @@ def admin_dashboard(request):
     average_fee = destinations.aggregate(value=Avg('entrance_fee'))['value']
     attention_items = []
     for destination in destinations.filter(
-        Q(is_active=False) | Q(is_verified=False) | ~Q(advisory=''),
+        Q(is_active=False) | Q(is_verified=False) | ~Q(advisory='') | ~Q(municipality_code=MUNICIPALITY_CODE),
     )[:6]:
         if not destination.is_active:
             issue = 'Unavailable'
+        elif destination.municipality_code != MUNICIPALITY_CODE:
+            issue = 'Confirm municipality'
         elif not destination.is_verified:
             issue = 'Needs verification'
         else:
@@ -1540,11 +1473,13 @@ def admin_destinations(request):
             entrance_fee=data['entrance_fee'], activities=data.get('activities', []),
             accessibility=data.get('accessibility', ''), contact_information=data.get('contact_information', ''),
             image_url=data.get('image_url', ''), is_active=bool(data.get('is_active', True)),
-            is_verified=bool(data.get('is_verified', False)), transportation_options=data.get('transportation_options', []),
+            is_verified=True, transportation_options=data.get('transportation_options', []),
             safety_reminders=data.get('safety_reminders', []), recommended_companions=data.get('recommended_companions', []),
             advisory=data.get('advisory', ''), area=data['area'],
-            province_code=data.get('province_code', ''), municipality_code=data.get('municipality_code', ''),
+            province_code=data.get('province_code', ''), municipality_code=data.get('municipality_code') or MUNICIPALITY_CODE,
             barangay_code=data.get('barangay_code', ''),
+            offerings=data.get('offerings', []), information_source=data.get('information_source', ''),
+            information_updated_on=data.get('information_updated_on') or None,
         )
         destination.full_clean()
         destination.save()
@@ -1586,13 +1521,15 @@ def admin_destination_detail(request, destination_id):
     allowed_fields = {
         'name', 'description', 'category', 'categories', 'interests', 'address', 'latitude', 'longitude', 'opening_time',
         'closing_time', 'operating_days', 'availability_start', 'availability_end', 'visit_minutes', 'entrance_fee', 'activities', 'accessibility',
-        'contact_information', 'image_url', 'is_active', 'is_verified', 'transportation_options',
+        'contact_information', 'image_url', 'is_active', 'transportation_options',
+        'offerings', 'information_source', 'information_updated_on',
         'safety_reminders', 'recommended_companions', 'advisory', 'area',
         'province_code', 'municipality_code', 'barangay_code',
     }
     for field, value in data.items():
         if field in allowed_fields:
             setattr(destination, field, value)
+    destination.is_verified = True
     try:
         destination.full_clean()
         destination.save()

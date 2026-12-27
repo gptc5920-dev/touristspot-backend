@@ -41,6 +41,13 @@ def _endpoint(
 
 
 ENDPOINTS = [
+    _endpoint('/api/admin/destinations/{destination_id}/requirements/', 'get', 'businessRequirements', 'Administration', 'List private business requirements', security='session'),
+    _endpoint('/api/admin/destinations/{destination_id}/requirements/', 'post', 'uploadBusinessRequirement', 'Administration', 'Upload a private business requirement',
+              request_schema='BusinessRequirementUpload', request_content_type='multipart/form-data', success_status='201', security='session_csrf',
+              description='Staff only. PDF, JPG, PNG or WebP, maximum 10 MB. Contents are stored in the database and never exposed as public media.'),
+    _endpoint('/api/admin/destinations/{destination_id}/requirements/{requirement_id}/', 'get', 'downloadBusinessRequirement', 'Administration', 'Download a private business requirement', security='session',
+              description='Returns the file as a private, non-cacheable attachment. Requires a staff session.'),
+    _endpoint('/api/admin/destinations/{destination_id}/requirements/{requirement_id}/', 'delete', 'deleteBusinessRequirement', 'Administration', 'Remove a private business requirement', security='session_csrf'),
     *[
         _endpoint(
             f'/api/locations/{level}/', 'get', f'location{level.title()}', 'Locations', summary,
@@ -119,6 +126,7 @@ ENDPOINTS = [
     _endpoint(
         '/api/itineraries/generate/', 'post', 'generateItinerary', 'Itineraries', 'Generate an itinerary',
         request_schema='GenericObject', security='csrf',
+        description='Plans 1–14 days in Sergio Osmeña Sr. with dated stops, travel and visit durations, 0–13 nights, room or camping capacity, and group cost ranges. Optional adults/children/seniors must sum to travelers. Food and lodging use listed business offerings; selected_services reference destination_id and offering name. Fuel estimates accept fuel_price_per_liter, fuel_efficiency_km_per_liter and vehicles; public transport can use transport_budget_per_day. Unknown prices produce an incomplete subtotal. Budget limits include all known costs.',
     ),
     _endpoint('/api/itineraries/', 'get', 'savedItineraries', 'Itineraries', 'List the current user\'s saved itineraries', security='session'),
     _endpoint(
@@ -176,6 +184,24 @@ ENDPOINTS = [
 
 
 SCHEMAS = {
+    'BusinessRequirementUpload': {
+        'type': 'object', 'required': ['title', 'kind', 'file'], 'properties': {
+            'title': {'type': 'string', 'maxLength': 180},
+            'kind': {'type': 'string', 'enum': ['business_permit', 'business_compliance', 'environmental_compliance', 'other']},
+            'file': {'type': 'string', 'format': 'binary'},
+        },
+    },
+    'BusinessOffering': {
+        'type': 'object', 'required': ['name', 'kind', 'unit', 'price_min', 'price_max'], 'properties': {
+            'name': {'type': 'string', 'maxLength': 120},
+            'kind': {'type': 'string', 'enum': ['food', 'service', 'room', 'camping', 'transport']},
+            'unit': {'type': 'string', 'enum': ['per_person', 'per_group', 'per_room', 'per_vehicle']},
+            'price_min': {'type': ['number', 'string']}, 'price_max': {'type': ['number', 'string']},
+            'capacity': {'type': 'integer', 'minimum': 1, 'maximum': 1000},
+            'available_units': {'type': 'integer', 'minimum': 1, 'maximum': 1000},
+            'check_in': {'type': 'string', 'example': '14:00'}, 'check_out': {'type': 'string', 'example': '11:00'},
+        },
+    },
     'LocationList': {
         'type': 'object',
         'required': ['data', 'count', 'source'],
@@ -317,6 +343,9 @@ SCHEMAS = {
     'DestinationInput': {
         'type': 'object',
         'properties': {
+            'offerings': {'type': 'array', 'maxItems': 100, 'items': {'$ref': '#/components/schemas/BusinessOffering'}},
+            'information_source': {'type': 'string', 'maxLength': 255},
+            'information_updated_on': {'type': ['string', 'null'], 'format': 'date'},
             'name': {'type': 'string', 'maxLength': 180},
             'description': {'type': 'string'},
             'category': {'type': 'string', 'description': 'Primary category for legacy clients.'},
@@ -436,6 +465,12 @@ def build_openapi_schema(server_url):
                 'Destination not found.',
                 _schema_reference('Error'),
             )
+        if '{requirement_id}' in endpoint['path']:
+            operation.setdefault('parameters', []).append({'name': 'requirement_id', 'in': 'path', 'required': True,
+                'schema': {'type': 'integer', 'minimum': 1}, 'description': 'Private requirement identifier.'})
+        if endpoint['operation_id'] == 'downloadBusinessRequirement':
+            operation['responses']['200'] = {'description': 'Private document attachment.',
+                'content': {'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}
         if '{position}' in endpoint['path']:
             operation.setdefault('parameters', []).append({
                 'name': 'position', 'in': 'path', 'required': True,

@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import locations, routing, views, weather
+from . import locations, routing, views, weather, requirements
 
 urlpatterns = [
+    path('admin/destinations/<int:destination_id>/requirements/', requirements.requirements, name='business-requirements'),
+    path('admin/destinations/<int:destination_id>/requirements/<int:requirement_id>/', requirements.requirement_detail, name='business-requirement-detail'),
     path('locations/provinces/', locations.provinces, name='location-provinces'),
     path('locations/municipalities/', locations.municipalities, name='location-municipalities'),
     path('locations/barangays/', locations.barangays, name='location-barangays'),

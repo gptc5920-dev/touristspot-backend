@@ -8,6 +8,12 @@ class DestinationAdmin(admin.ModelAdmin):
     list_display = ('name', 'category', 'area', 'is_verified', 'is_active', 'entrance_fee')
     list_filter = ('category', 'area', 'is_verified', 'is_active')
     search_fields = ('name', 'address', 'description')
+    exclude = ('is_verified', 'availability_start', 'availability_end')
+
+    def save_model(self, request, obj, form, change):
+        obj.is_verified = True
+        obj.availability_start = obj.availability_end = None
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(SavedItinerary)
@@ -22,6 +28,7 @@ class TouristProfileAdmin(admin.ModelAdmin):
     list_display = ('user', 'display_name', 'home_location', 'preferred_pace', 'preferred_transportation', 'updated_at')
     list_filter = ('preferred_pace', 'preferred_transportation', 'preferred_language')
     search_fields = ('user__username', 'user__email', 'display_name', 'home_location')
+    exclude = ('available_start_time', 'available_end_time')
 
 
 @admin.register(DestinationReview)

@@ -13,6 +13,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
 from .models import Destination
+from .business import local_destinations
 
 
 class RouteError(Exception):
@@ -140,7 +141,7 @@ def itinerary_route(request):
         transport = data.get('transportation', 'private')
         if transport not in {'private', 'public', 'motorcycle', 'walking'} or type(data.get('round_trip', False)) is not bool:
             raise RouteError('Choose a valid transport and return-journey option.', 400)
-        records = {item.id: item for item in Destination.objects.filter(id__in=ids, is_active=True, is_verified=True)}
+        records = {item.id: item for item in local_destinations(Destination.objects.filter(id__in=ids, is_active=True, is_verified=True))}
         if len(records) != len(ids):
             raise RouteError('One or more destinations are no longer available. Refresh your itinerary.', 400)
         origin = starting_point(data)

@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import asin, cos, radians, sin, sqrt
 
 from .models import DestinationReview, SavedItinerary
+from .business import estimated_visit_cost, matches_preferences
 
 
 MAX_HISTORY_SAMPLES = 500
@@ -126,6 +127,8 @@ class HybridRecommendationEngine:
         self.available_end_time = preferences.get('available_end_time')
         self.latitude = preferences.get('latitude')
         self.longitude = preferences.get('longitude')
+        self.travel_days = int(preferences.get('travel_days') or 1)
+        self.accommodation_type = preferences.get('accommodation_type', 'room')
         self.collaborative_scores, self.history_samples = self._collaborative_scores()
         self.personal_ratings = dict(DestinationReview.objects.filter(author=self.user).values_list('destination_id', 'rating')) if self.user else {}
         self.collaborative_enabled = False
@@ -193,7 +196,7 @@ class HybridRecommendationEngine:
             possible += 0.25
             max_stops = {'relaxed': 2, 'balanced': 3, 'fast': 4}.get(self.pace, 3)
             per_stop_budget = self.budget / max_stops
-            group_fee = destination.entrance_fee * self.travelers
+            group_fee = estimated_visit_cost(destination, self.travelers)[1]
             if group_fee <= per_stop_budget:
                 points += 0.25
                 reasons.append('Fits your group budget')
@@ -220,6 +223,12 @@ class HybridRecommendationEngine:
         possible += 0.10
         if not destination.advisory:
             points += 0.10
+
+        if self.travel_days > 1:
+            possible += 0.15
+            if any(item['kind'] == self.accommodation_type for item in destination.offerings):
+                points += 0.15
+                reasons.append('Offers your preferred overnight stay')
 
         possible += 0.15
         ideal_minutes = {'relaxed': 90, 'balanced': 120, 'fast': 150}.get(self.pace, 120)
@@ -256,11 +265,8 @@ class HybridRecommendationEngine:
 
         possible += 0.10
         average_rating = getattr(destination, 'average_rating', None)
-        review_count = getattr(destination, 'review_count', 0) or 0
         if average_rating is not None:
-            points += 0.07 * min(float(average_rating) / 5, 1)
-        if review_count:
-            points += 0.03 * min(review_count / 10, 1)
+            points += 0.10 * min(float(average_rating) / 5, 1)
 
         possible += 0.05
         if destination.is_verified:
@@ -302,7 +308,7 @@ class HybridRecommendationEngine:
                 reasons.append('Balanced fit for your trip settings')
             ranked.append(RankedDestination(
                 destination=destination,
-            score=max(0, min(score, 1)),
+                score=max(0, min(score, 1)),
                 content_score=content_score,
                 collaborative_score=collaborative_score,
                 context_score=context_score,
@@ -331,8 +337,8 @@ def tourist_preference_input(profile):
         'preferred_categories': profile.preferred_categories,
         'budget_min': profile.budget_min,
         'budget_max': profile.budget_max,
-        'available_start_time': profile.available_start_time,
-        'available_end_time': profile.available_end_time,
+        'travel_days': profile.travel_days,
+        'accommodation_type': profile.accommodation_type,
         'pace': profile.preferred_pace,
         'transportation': profile.preferred_transportation,
         'companion': profile.traveler_type,
@@ -350,6 +356,9 @@ def build_preference_recommendations(profile, destinations, user=None):
     ranked = engine.rank(list(destinations))
     recommendations = []
     for item in ranked:
+        destination = item.destination
+        if not matches_preferences(destination, profile.interests, profile.preferred_categories, profile.budget_max):
+            continue
         distance = distance_kilometers(profile.latitude, profile.longitude, item.destination)
         travel_minutes = estimated_travel_minutes(distance, profile.preferred_transportation)
         reason = '. '.join(item.reasons).rstrip('.') + '.'

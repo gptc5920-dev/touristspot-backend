@@ -4,6 +4,22 @@ Travel Osmena is a Django API and React client for staff-managed tourist destina
 
 Visitors can open a Discover destination by clicking its photo or name to see its full visitor information and six supporting photo slots. Staff can upload, replace, or remove these photos in the destination editor after saving the destination. Photo changes save immediately; each photo accepts JPG, PNG, or WebP up to 5 MB. Photos use the configured persistent media storage. Apply migration `0014_destinationphoto` when deploying this feature.
 
+## Thesis panel recommendations
+
+Migration `0017_panel_recommendations` adds structured business offerings, source and confirmation dates, private compliance documents, and trip-length preferences. Apply it with `python manage.py migrate` before running the updated frontend.
+
+Staff can enter food price ranges per meal, optional activity/service prices, room and camping rates per night, and transport prices per transfer. Every offering has a minimum/maximum price and a price unit. Rooms, tents, and vehicles include capacity and available unit counts. Rooms and tents include check-in/check-out hours. These are estimated inventories, not live reservations. Confirm and enter real details with the Tourism Office and business owners; the application does not invent prices or documents.
+
+The admin **Requirements** menu accepts business permits, business compliance, environmental compliance, and other supporting files for a saved business/destination. Uploads accept PDF, JPG, PNG, and WebP up to 10 MB. File contents are stored in the `BusinessRequirement` table with the uploader and timestamp. List, upload, download, and removal endpoints require staff access; there are no public media URLs for these files. Include this table in database backups and allow at least 10 MB uploads and database packets at the hosting proxy/database.
+
+The planner supports 1–14 travel days and 0–13 nights, room or camping accommodation, and adult/child/senior counts totaling 1–30 travelers. It schedules each date against operating hours and days, displays departure/arrival and visit durations, and lists overnight check-in/check-out details. A preferred destination may open on any date in the trip. The room/tent calculation rounds up units for the group and rejects insufficient listed capacity. Entrance fees currently apply equally to all age groups; no undocumented discounts are assumed.
+
+Estimated group budgets include entrance fees, listed food ranges multiplied by meals per day, nightly accommodation, selected optional services, and transport when available. Public transport uses a traveler-provided daily group allowance or a listed per-transfer offering at a scheduled business. Private vehicle/motorcycle fuel uses the chosen map pin, estimated straight-line distances, fuel price, efficiency, and vehicle count; road travel can cost more. Unknown prices remain missing, and the result is labeled an incomplete subtotal. A known maximum exceeding the requested budget is rejected. PDFs and print views include every trip date and the same estimated cost breakdown.
+
+Public discovery, recommendations, trip selection, saved routes, and routing are limited to municipality code `0907214000` (Sergio Osmeña Sr.). The migration assigns previously blank codes only when the saved address explicitly names Sergio Osmeña; review and confirm any remaining uncoded legacy destinations in admin before publishing them. New destinations default to the local municipality. Staff saves publish the reviewed record without a separate verification checkbox. Seasonal availability and available-from/until preference controls are removed from the screens; legacy fields remain for compatibility.
+
+Personalized recommendations require matching interests or tourism categories and a listed visit estimate within the maximum budget. Only **Best Match** appears as a recommendation badge, at a 70% match threshold, and travelers can filter to that badge. Rating averages influence the score; review counts do not boost it. The per-person visit estimate on cards covers entrance and one listed meal; the complete group trip estimate is calculated in the planner. Overnight preferences carry into the planner. Thesis manuscript formatting changes and first-hand data collection remain separate work.
+
 ## Configuration
 
 From the repository root, copy `back-end/.env.example` to `back-end/.env` and set values appropriate for the environment. Django loads that file for local development without overriding variables already supplied by the process. The application uses MySQL through the `MYSQL_*` settings in that file; Django 5.2 requires MySQL 8.0.11 or newer. `DJANGO_SECRET_KEY` is required whenever `APP_ENV` is not `development`. In production, set `APP_DEBUG=false`, `SECURE_SSL_REDIRECT=true`, and an appropriate positive `SECURE_HSTS_SECONDS` only after HTTPS is working.
@@ -156,6 +172,8 @@ Sign in with the staff account's unique username (recommended) or email, open `/
 | `POST /api/auth/password-reset/confirm/` | Set a password using a one-time reset token |
 | `GET/POST/PATCH /api/admin/...` | Staff-only destination administration |
 | `GET /api/admin/destinations/map/?latitude=...&longitude=...` | Staff-only coordinate validation and redirect to Google Maps |
+| `GET/POST /api/admin/destinations/{id}/requirements/` | Staff-only private business requirement list and upload |
+| `GET/DELETE /api/admin/destinations/{id}/requirements/{requirement_id}/` | Staff-only document download and removal |
 
 Location responses contain `data`, `count`, and `source`. PSGC codes are 10-digit strings. The public lookups use [PSGC Cloud v2](https://psgc.cloud/api-docs/v2) and cache each list for 24 hours; the admin form also permits a manual address when the provider is unavailable. Destinations store selected location codes alongside their display address, so existing records remain valid.
 
@@ -181,4 +199,5 @@ python manage.py test
 cd ..\frontend
 npm.cmd run lint
 npm.cmd run build
+node --test src/api.test.js src/lib/*.test.js
 ```
