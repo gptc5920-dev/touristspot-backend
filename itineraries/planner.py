@@ -9,6 +9,7 @@ from django.db.models import Avg, Count
 from .business import local_destinations, lowest_offering, offering_cost
 from .models import Destination
 from .recommender import HybridRecommendationEngine, distance_kilometers, estimated_travel_minutes
+from .activities import matching_activities
 
 
 ZERO = Decimal('0')
@@ -28,7 +29,10 @@ def build_schedule(data, user=None):
     if not records:
         return None
     engine = HybridRecommendationEngine(data, user=user)
-    ranked = engine.rank(records)
+    activities = data.get('activities', [])
+    selected_ids = set(data.get('preferred_destinations', []))
+    sightseeing = [item for item in records if not activities or matching_activities(item, activities) or item.id in selected_ids]
+    ranked = engine.rank(sightseeing)
     included, adjustments, days, all_stops, cost_items = set(), [], [], [], []
     totals = {key: [ZERO, ZERO] for key in ('entrance_fees', 'transportation', 'food_and_drinks', 'accommodation', 'services')}
     missing = set()
@@ -213,6 +217,8 @@ def build_schedule(data, user=None):
         missing.add('transportation')
     if selected_services - applied_services:
         adjustments.append('Some selected services could not be included because their destination was not scheduled or capacity was insufficient.')
+    if activities and not any(matching_activities(item, activities) for item in records if item.id in included):
+        adjustments.append('Your explicitly selected places do not list the requested activities. Confirm activities with the business before traveling.')
     if set(data.get('preferred_destinations', [])) - included:
         adjustments.append('Some preferred destinations did not fit the dates, hours, or estimated budget.')
     minimum, maximum = (sum((value[index] for value in totals.values()), ZERO) for index in range(2))

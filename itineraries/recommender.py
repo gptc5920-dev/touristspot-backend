@@ -6,6 +6,7 @@ from math import asin, cos, radians, sin, sqrt
 
 from .models import DestinationReview, SavedItinerary
 from .business import estimated_visit_cost, matches_preferences
+from .activities import matching_activities
 
 
 MAX_HISTORY_SAMPLES = 500
@@ -112,6 +113,7 @@ class HybridRecommendationEngine:
         self.user = user if getattr(user, 'is_authenticated', False) else None
         self.interests = normalized_values(preferences.get('interests', []))
         self.categories = normalized_values(preferences.get('preferred_categories', []))
+        self.activities = preferences.get('activities') or []
         self.selected_order = list(preferences.get('preferred_destinations', []))
         self.selected_ids = set(self.selected_order)
         self.companion = str(preferences.get('companion', '')).strip().lower()
@@ -175,6 +177,10 @@ class HybridRecommendationEngine:
         activity_match = bool(self.interests & text_tokens(searchable_text))
         if activity_match:
             score += 0.10
+        if self.activities:
+            # Requested activities receive an explicit signal instead of being
+            # inferred from broad interests such as "adventure".
+            score = score * 0.75 + 0.25 * len(matching_activities(destination, self.activities)) / len(self.activities)
         return min(score, 1), overlap
 
     def _context_score(self, destination):
@@ -291,6 +297,9 @@ class HybridRecommendationEngine:
             else:
                 score = content_score * 0.65 + context_score * 0.35
             reasons = []
+            activity_matches = matching_activities(destination, self.activities)
+            if activity_matches:
+                reasons.append(f"Offers {', '.join(activity_matches[:2])}")
             personal_rating = self.personal_ratings.get(destination.id)
             if personal_rating is not None:
                 score += (personal_rating - 3) * 0.10
@@ -335,6 +344,7 @@ def tourist_preference_input(profile):
     return {
         'interests': profile.interests,
         'preferred_categories': profile.preferred_categories,
+        'activities': profile.preferred_activities,
         'budget_min': profile.budget_min,
         'budget_max': profile.budget_max,
         'travel_days': profile.travel_days,
@@ -357,7 +367,7 @@ def build_preference_recommendations(profile, destinations, user=None):
     recommendations = []
     for item in ranked:
         destination = item.destination
-        if not matches_preferences(destination, profile.interests, profile.preferred_categories, profile.budget_max):
+        if not matches_preferences(destination, profile.interests, profile.preferred_categories, profile.budget_max, profile.preferred_activities):
             continue
         distance = distance_kilometers(profile.latitude, profile.longitude, item.destination)
         travel_minutes = estimated_travel_minutes(distance, profile.preferred_transportation)

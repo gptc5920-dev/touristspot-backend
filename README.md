@@ -6,6 +6,10 @@ Visitors can open a Discover destination by clicking its photo or name to see it
 
 ## Thesis panel recommendations
 
+Migration `0018_activity_preferences_and_visit_history` adds optional hiking, walking, tour, and other activity preferences, plus private destination visits. Apply it with `python manage.py migrate` before deploying the updated client. Recommendations and their fallback honor activity preferences using activities and services actually listed by businesses. The planner keeps explicit destination selections but explains when they do not offer the requested activity. Tourists can use **Previously visited** in recommendations to record, update, and remove their own actual visits; saved itineraries never automatically become visits. Inactive destinations remain in a tourist's history but cannot be added to a new plan. Visit histories are never public.
+
+The full implementation and remaining fieldwork for each of the 19 requested items are recorded in [the panel requirement checklist](docs/panel-requirements.md).
+
 Migration `0017_panel_recommendations` adds structured business offerings, source and confirmation dates, private compliance documents, and trip-length preferences. Apply it with `python manage.py migrate` before running the updated frontend.
 
 Staff can enter food price ranges per meal, optional activity/service prices, room and camping rates per night, and transport prices per transfer. Every offering has a minimum/maximum price and a price unit. Rooms, tents, and vehicles include capacity and available unit counts. Rooms and tents include check-in/check-out hours. These are estimated inventories, not live reservations. Confirm and enter real details with the Tourism Office and business owners; the application does not invent prices or documents.

@@ -9,6 +9,7 @@ import re
 
 from .categories import REMOVED_CATEGORY, REMOVED_CATEGORIES
 from .business import MUNICIPALITY_CODE, TRANSPORT_OPTIONS, normalize_offerings
+from .activities import validate_activities
 
 
 class StoredMedia(models.Model):
@@ -249,6 +250,7 @@ class TouristProfile(models.Model):
     bio = models.CharField(max_length=500, blank=True)
     interests = models.JSONField(default=list, blank=True)
     preferred_categories = models.JSONField(default=list, blank=True)
+    preferred_activities = models.JSONField(default=list, blank=True, validators=[validate_activities])
     budget_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     budget_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     available_start_time = models.TimeField(default=time(8, 0))
@@ -289,6 +291,19 @@ class TouristProfile(models.Model):
             errors['longitude'] = 'Longitude must be between -180 and 180.'
         if errors:
             raise ValidationError(errors)
+
+
+class DestinationVisit(models.Model):
+    """A traveler-confirmed visit, kept separate from proposed/saved itineraries."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='destination_visits')
+    destination = models.ForeignKey(Destination, on_delete=models.CASCADE, related_name='visits')
+    visited_on = models.DateField(default=timezone.localdate)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-visited_on', '-updated_at', '-id']
+        constraints = [models.UniqueConstraint(fields=['owner', 'destination'], name='unique_owner_destination_visit')]
 
 
 class DestinationReview(models.Model):

@@ -98,9 +98,10 @@ def estimated_visit_cost(destination, travelers=1):
     return (entrance + (meal[2][0] if meal else 0), entrance + (meal[2][1] if meal else 0))
 
 
-def matches_preferences(destination, interests, categories, maximum_budget):
+def matches_preferences(destination, interests, categories, maximum_budget, activities=()):
+    from .activities import matching_activities
     def normalized(values):
         return {str(value).strip().casefold() for value in values}
     relevant = bool(normalized(interests) & normalized(destination.interests)
                     or normalized(categories) & normalized(destination.category_values))
-    return relevant and (maximum_budget is None or estimated_visit_cost(destination)[1] <= maximum_budget)
+    return relevant and (not activities or bool(matching_activities(destination, activities))) and (maximum_budget is None or estimated_visit_cost(destination)[1] <= maximum_budget)

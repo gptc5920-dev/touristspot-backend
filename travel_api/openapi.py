@@ -41,6 +41,11 @@ def _endpoint(
 
 
 ENDPOINTS = [
+    _endpoint('/api/tourist/visits/', 'get', 'touristVisits', 'Tourist', 'List your previously visited destinations', security='session',
+              description='Private, traveler-confirmed history. Saved plans and reviews are not treated as evidence of a visit. Inactive destinations remain in history.'),
+    _endpoint('/api/tourist/visits/', 'post', 'recordTouristVisit', 'Tourist', 'Record a previous destination visit', security='session_csrf',
+              request_schema='DestinationVisitInput', success_status='201'),
+    _endpoint('/api/tourist/visits/{destination_id}/', 'delete', 'removeTouristVisit', 'Tourist', 'Remove a visit from your history', security='session_csrf'),
     _endpoint('/api/admin/destinations/{destination_id}/requirements/', 'get', 'businessRequirements', 'Administration', 'List private business requirements', security='session'),
     _endpoint('/api/admin/destinations/{destination_id}/requirements/', 'post', 'uploadBusinessRequirement', 'Administration', 'Upload a private business requirement',
               request_schema='BusinessRequirementUpload', request_content_type='multipart/form-data', success_status='201', security='session_csrf',
@@ -184,6 +189,8 @@ ENDPOINTS = [
 
 
 SCHEMAS = {
+    'DestinationVisitInput': {'type': 'object', 'required': ['destination_id'], 'additionalProperties': False,
+        'properties': {'destination_id': {'type': 'integer', 'minimum': 1}, 'visited_on': {'type': 'string', 'format': 'date'}}},
     'BusinessRequirementUpload': {
         'type': 'object', 'required': ['title', 'kind', 'file'], 'properties': {
             'title': {'type': 'string', 'maxLength': 180},

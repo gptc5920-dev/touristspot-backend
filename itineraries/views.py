@@ -27,6 +27,7 @@ from .models import Destination, DestinationPhoto, DestinationReview, SavedItine
 from .categories import REMOVED_CATEGORY, SUPPORTED_CATEGORIES
 from .recommender import build_preference_recommendations
 from .business import MUNICIPALITY_CODE, estimated_visit_cost, local_destinations, matches_preferences
+from .activities import validate_activities
 
 
 PACE_FACTORS = {'relaxed': 1.2, 'balanced': 1, 'fast': 0.8}
@@ -197,6 +198,7 @@ def profile_payload(user):
         'bio': profile.bio,
         'interests': profile.interests,
         'preferred_categories': profile.preferred_categories,
+        'preferred_activities': profile.preferred_activities,
         'budget_min': float(profile.budget_min) if profile.budget_min is not None else '',
         'budget_max': float(profile.budget_max) if profile.budget_max is not None else '',
         'available_start_time': profile.available_start_time.strftime('%H:%M'),
@@ -231,6 +233,7 @@ def preference_payload(profile):
     return {
         'selected_interests': profile.interests,
         'preferred_categories': profile.preferred_categories,
+        'preferred_activities': profile.preferred_activities,
         'budget_min': float(profile.budget_min) if profile.budget_min is not None else '',
         'budget_max': float(profile.budget_max) if profile.budget_max is not None else '',
         'available_start_time': profile.available_start_time.strftime('%H:%M'),
@@ -368,6 +371,7 @@ def validate_tourist_preferences(data):
         'available_start_time', 'available_end_time', 'travel_pace',
         'transportation_preference', 'traveler_type', 'accessibility_requirements',
         'preferred_language', 'starting_location', 'latitude', 'longitude', 'travel_days', 'accommodation_type',
+        'preferred_activities',
     }
     if not isinstance(data, dict):
         return None, {'request': ['Provide valid preference details.']}
@@ -375,6 +379,11 @@ def validate_tourist_preferences(data):
         return None, {'request': ['Unexpected preference fields are not allowed.']}
 
     errors = {}
+    activities = data.get('preferred_activities', [])
+    try:
+        validate_activities(activities)
+    except ValidationError as error:
+        errors['preferred_activities'] = error.messages
     interests = data.get('selected_interests', [])
     categories = data.get('preferred_categories', [])
     if not isinstance(interests, list) or not interests:
@@ -460,6 +469,7 @@ def validate_tourist_preferences(data):
         return None, errors
     return {
         'interests': interests,
+        'preferred_activities': activities,
         'preferred_categories': categories,
         **parsed_budget,
         'available_start_time': start_time.time(),
@@ -487,8 +497,13 @@ def validate_itinerary_request(data):
         'adults', 'children', 'seniors', 'accommodation_type', 'accommodation_destination',
         'meals_per_day', 'fuel_price_per_liter', 'fuel_efficiency_km_per_liter', 'vehicles',
         'transport_budget_per_day', 'selected_services',
+        'activities',
     }
     errors = {}
+    try:
+        validate_activities(data.get('activities', []))
+    except ValidationError as error:
+        errors['activities'] = error.messages
     unexpected = set(data).difference(allowed_fields)
     if unexpected:
         errors['request'] = ['Unexpected fields are not allowed.']
@@ -1028,7 +1043,7 @@ def tourist_recommendation_response(request):
     ).prefetch_related('supporting_photos').annotate(
         average_rating=Avg('reviews__rating'), review_count=Count('reviews'),
     ))
-    eligible_destinations = [item for item in eligible_destinations if matches_preferences(item, profile.interests, profile.preferred_categories, profile.budget_max)]
+    eligible_destinations = [item for item in eligible_destinations if matches_preferences(item, profile.interests, profile.preferred_categories, profile.budget_max, profile.preferred_activities)]
     destination_map = {destination.id: destination for destination in eligible_destinations}
     fallback = False
     fallback_message = ''
